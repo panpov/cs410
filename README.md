@@ -1,2 +1,2 @@
-# cpscu-410
+# cs410
 ai usage on campus network

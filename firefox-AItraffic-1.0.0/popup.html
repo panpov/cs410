@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { --bg: #ffffff; --fg: #1c1b1a; --muted: #6b6862; --line: #e6e3de; --accent: #c4552d; --bar: #f0ece6; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #1f1e1c; --fg: #eeebe6; --muted: #a39f97; --line: #3a3835; --accent: #e07a52; --bar: #2c2a27; }
+    }
+    body { margin: 0; width: 300px; background: var(--bg); color: var(--fg);
+           font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { padding: 14px 16px; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .share { font-size: 32px; font-weight: 650; color: var(--accent); line-height: 1; }
+    .label { color: var(--muted); font-size: 12px; }
+    .meter { height: 8px; background: var(--bar); border-radius: 4px; margin: 8px 0 12px; overflow: hidden; }
+    .meter div { height: 100%; background: var(--accent); width: 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    td { padding: 5px 0; border-top: 1px solid var(--line); }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tr.total td { font-weight: 600; }
+    .small { color: var(--muted); font-size: 11px; margin-top: 10px; }
+    button { margin-top: 10px; font: inherit; padding: 5px 10px; border: 1px solid var(--line);
+             background: var(--bar); color: var(--fg); border-radius: 6px; cursor: pointer; }
+    #perm { display: none; border: 1px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+<main>
+  <div id="perm">
+    The extension needs access to all websites to measure traffic.
+    <button id="grant">Grant access</button>
+  </div>
+
+  <h1>AI chatbot traffic</h1>
+  <div class="share" id="share">–</div>
+  <div class="label">of your outgoing web traffic went to AI chatbots</div>
+  <div class="meter"><div id="meter"></div></div>
+
+  <table>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <div class="small" id="ratio"></div>
+  <div class="small" id="since"></div>
+  <button id="reset">Reset counts</button>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

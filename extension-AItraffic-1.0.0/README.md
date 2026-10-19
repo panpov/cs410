@@ -17,15 +17,25 @@ Only running totals are stored, locally, in the extension's storage. Nothing is 
   - **AI ÷ non-AI ratio** — the ratio as originally specified.
   - Bytes and request counts per chatbot and for other websites.
 - **Detailed stats tab:** click the popup summary or **Open detailed stats** to open a full
-  page with per-chatbot breakdowns, last-24-hour and last-30-day charts, and a daily table.
+  page with per-chatbot stacked charts, estimated tokens, and electricity / water / CO₂e.
   Hourly/daily history is kept locally (48 hours and 30 days). Lifetime totals remain.
+- **Token estimates:** prompt request-body bytes ÷ 4 (~English tokenizer rule of thumb).
+  Output tokens use response `Content-Length` when it exists; streamed replies often report none.
+- **Environmental estimates:** packet size cannot measure GPU energy. The dashboard counts
+  likely prompt API calls (not every asset request) and multiplies by published per-query
+  factors, with typical / US-grid / heavier-prompt scenarios. See the dashboard methodology
+  note for sources and limits.
 
 ### Known limitations
 - Headers are estimated; HTTP/2 and HTTP/3 compress headers, so real wire size is smaller.
 - File uploads report no size to extensions and count as 0 body bytes.
 - WebSocket frames are not visible to `webRequest` (only the handshake is counted).
-- Only bytes *sent* are counted, not received.
+- Traffic share still counts bytes *sent* only. Token output uses response
+  `Content-Length` on prompt calls when the server provides it.
 - Desktop/mobile chatbot apps are not covered.
+- Environmental figures are estimates from detected prompt API calls, not from packet
+  size. Completions sent over WebSockets, and prompts that do not match known URL
+  patterns, are missed. Non-prompt page requests are not treated as model queries.
 - On Chrome, the background script is a service worker and may miss request-body
   bytes if it is suspended between `onBeforeRequest` and `onSendHeaders`.
   Header bytes are still counted. Chrome also lacks Firefox's `frameAncestors`,
@@ -81,8 +91,8 @@ web-ext lint         # catches problems AMO reviewers would flag
 web-ext build        # creates web-ext-artifacts/ai_chatbot_traffic_share-1.0.0.zip
 ```
 Or zip the extension files (`manifest.json`, `background.js`, `stats-lib.js`, `popup.html`,
-`popup.js`, `dashboard.html`, `dashboard.js`) so `manifest.json` is at the root of the zip,
-not inside a folder.
+`popup.js`, `dashboard.html`, `dashboard.js`, `dashboard.css`, `images/`) so `manifest.json` is at the
+root of the zip, not inside a folder.
 
 ## 4. Submit to addons.mozilla.org (AMO)
 

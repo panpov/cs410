@@ -39,19 +39,22 @@ function chatbotFor(urlStr) {
 // The URL of the top-level page responsible for a request.
 // Firefox provides frameAncestors / documentUrl; Chrome does not, so fall back
 // to the tab URL and initiator origin.
-async function pageUrlOf(details) {
+function pageUrlOfSync(details) {
   if (details.type === "main_frame") return details.url;
   const ancestors = details.frameAncestors;
   if (ancestors && ancestors.length) return ancestors[ancestors.length - 1].url;
-  if (details.documentUrl) return details.documentUrl;
-  if (details.originUrl) return details.originUrl;
-  if (details.tabId >= 0 && api.tabs) {
+  return details.documentUrl || details.originUrl || details.initiator || details.url;
+}
+
+async function pageUrlOf(details) {
+  const sync = pageUrlOfSync(details);
+  if (details.tabId >= 0 && api.tabs && (!sync || sync === details.url)) {
     try {
       const tab = await api.tabs.get(details.tabId);
       if (tab && tab.url) return tab.url;
     } catch {}
   }
-  return details.initiator || details.url;
+  return sync;
 }
 
 // Skip traffic that isn't from a web page (browser internals, extensions).
@@ -98,6 +101,14 @@ function headerBytes(details) {
 // ---- Listeners ------------------------------------------------------------
 
 const pendingBodies = new Map(); // requestId -> body bytes
+const pendingPrompts = new Map(); // requestId -> bot name
+
+function contentLength(details) {
+  const headers = details.responseHeaders || [];
+  const hit = headers.find((h) => h.name && h.name.toLowerCase() === "content-length");
+  const n = hit ? parseInt(hit.value, 10) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 api.webRequest.onBeforeRequest.addListener(
   (details) => {
@@ -112,23 +123,54 @@ api.webRequest.onBeforeRequest.addListener(
 // onSendHeaders fires only when a request actually goes to the network
 // (not when it's served from cache), so it's where we record the bytes.
 api.webRequest.onSendHeaders.addListener(
-  async (details) => {
+  (details) => {
     if (shouldIgnore(details)) return;
     const body = pendingBodies.get(details.requestId) || 0;
     pendingBodies.delete(details.requestId);
     const bytes = body + headerBytes(details);
+    const syncBot = chatbotFor(pageUrlOfSync(details));
+    const syncPrompt = looksLikePrompt(syncBot, details.url, details.method);
+    if (syncPrompt && syncBot) pendingPrompts.set(details.requestId, syncBot);
 
-    await ready;
-    record(stats, chatbotFor(await pageUrlOf(details)), bytes);
-    scheduleSave();
+    (async () => {
+      await ready;
+      const bot = chatbotFor(await pageUrlOf(details)) || syncBot;
+      const isPrompt = looksLikePrompt(bot, details.url, details.method);
+      record(stats, bot, bytes, isPrompt);
+      if (isPrompt && bot) {
+        pendingPrompts.set(details.requestId, bot);
+        recordPromptIO(stats, bot, body, 0);
+      }
+      scheduleSave();
+    })();
   },
   { urls: ["<all_urls>"] },
   ["requestHeaders"]
 );
 
-const forget = (details) => pendingBodies.delete(details.requestId);
-api.webRequest.onCompleted.addListener(forget, { urls: ["<all_urls>"] });
-api.webRequest.onErrorOccurred.addListener(forget, { urls: ["<all_urls>"] });
+api.webRequest.onHeadersReceived.addListener(
+  async (details) => {
+    const bot = pendingPrompts.get(details.requestId);
+    if (!bot) return;
+    pendingPrompts.delete(details.requestId);
+    const outBytes = contentLength(details);
+    if (!outBytes) return;
+    await ready;
+    recordPromptIO(stats, bot, 0, outBytes);
+    scheduleSave();
+  },
+  { urls: ["<all_urls>"] },
+  ["responseHeaders"]
+);
+
+api.webRequest.onCompleted.addListener(
+  (details) => pendingBodies.delete(details.requestId),
+  { urls: ["<all_urls>"] }
+);
+api.webRequest.onErrorOccurred.addListener((details) => {
+  pendingBodies.delete(details.requestId);
+  pendingPrompts.delete(details.requestId);
+}, { urls: ["<all_urls>"] });
 
 async function openDashboard() {
   const url = api.runtime.getURL("dashboard.html");

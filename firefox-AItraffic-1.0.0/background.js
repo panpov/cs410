@@ -3,6 +3,8 @@
 // the request. Requests made from a chatbot page count toward that chatbot;
 // everything else counts as non-AI. Only totals are stored, locally.
 
+const api = typeof browser !== "undefined" ? browser : chrome;
+
 const CHATBOTS = {
   chatgpt: ["chatgpt.com", "chat.openai.com"],
   gemini: ["gemini.google.com"],
@@ -16,7 +18,7 @@ function emptyStats() {
 }
 
 let stats = emptyStats();
-const ready = browser.storage.local.get("stats").then(({ stats: saved }) => {
+const ready = api.storage.local.get("stats").then(({ stats: saved }) => {
   if (saved) stats = saved;
 });
 
@@ -25,7 +27,7 @@ function scheduleSave() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    browser.storage.local.set({ stats });
+    api.storage.local.set({ stats });
   }, 1000);
 }
 
@@ -45,18 +47,28 @@ function chatbotFor(urlStr) {
 }
 
 // The URL of the top-level page responsible for a request.
-function pageUrlOf(details) {
+// Firefox provides frameAncestors / documentUrl; Chrome does not, so fall back
+// to the tab URL and initiator origin.
+async function pageUrlOf(details) {
   if (details.type === "main_frame") return details.url;
   const ancestors = details.frameAncestors;
   if (ancestors && ancestors.length) return ancestors[ancestors.length - 1].url;
-  return details.documentUrl || details.originUrl || details.url;
+  if (details.documentUrl) return details.documentUrl;
+  if (details.originUrl) return details.originUrl;
+  if (details.tabId >= 0 && api.tabs) {
+    try {
+      const tab = await api.tabs.get(details.tabId);
+      if (tab && tab.url) return tab.url;
+    } catch {}
+  }
+  return details.initiator || details.url;
 }
 
 // Skip traffic that isn't from a web page (browser internals, extensions).
 function shouldIgnore(details) {
   if (details.tabId === -1) return true;
-  const origin = details.documentUrl || details.originUrl || "";
-  return origin.startsWith("moz-extension:");
+  const origin = details.documentUrl || details.originUrl || details.initiator || "";
+  return origin.startsWith("moz-extension:") || origin.startsWith("chrome-extension:");
 }
 
 // ---- Size estimation ------------------------------------------------------
@@ -97,7 +109,7 @@ function headerBytes(details) {
 
 const pendingBodies = new Map(); // requestId -> body bytes
 
-browser.webRequest.onBeforeRequest.addListener(
+api.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (shouldIgnore(details)) return;
     const b = bodyBytes(details.requestBody);
@@ -109,7 +121,7 @@ browser.webRequest.onBeforeRequest.addListener(
 
 // onSendHeaders fires only when a request actually goes to the network
 // (not when it's served from cache), so it's where we record the bytes.
-browser.webRequest.onSendHeaders.addListener(
+api.webRequest.onSendHeaders.addListener(
   async (details) => {
     if (shouldIgnore(details)) return;
     const body = pendingBodies.get(details.requestId) || 0;
@@ -117,7 +129,7 @@ browser.webRequest.onSendHeaders.addListener(
     const bytes = body + headerBytes(details);
 
     await ready;
-    const bot = chatbotFor(pageUrlOf(details));
+    const bot = chatbotFor(await pageUrlOf(details));
     const bucket = bot ? stats.ai[bot] : stats.nonAi;
     bucket.bytes += bytes;
     bucket.requests += 1;
@@ -128,17 +140,24 @@ browser.webRequest.onSendHeaders.addListener(
 );
 
 const forget = (details) => pendingBodies.delete(details.requestId);
-browser.webRequest.onCompleted.addListener(forget, { urls: ["<all_urls>"] });
-browser.webRequest.onErrorOccurred.addListener(forget, { urls: ["<all_urls>"] });
+api.webRequest.onCompleted.addListener(forget, { urls: ["<all_urls>"] });
+api.webRequest.onErrorOccurred.addListener(forget, { urls: ["<all_urls>"] });
 
 // ---- Messages from the popup ---------------------------------------------
+// return true + sendResponse works in both Firefox and Chrome MV3.
 
-browser.runtime.onMessage.addListener(async (msg) => {
-  await ready;
-  if (msg && msg.type === "get") return stats;
-  if (msg && msg.type === "reset") {
-    stats = emptyStats();
-    await browser.storage.local.set({ stats });
-    return stats;
-  }
+api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  (async () => {
+    await ready;
+    if (msg && msg.type === "get") {
+      sendResponse(stats);
+      return;
+    }
+    if (msg && msg.type === "reset") {
+      stats = emptyStats();
+      await api.storage.local.set({ stats });
+      sendResponse(stats);
+    }
+  })();
+  return true;
 });

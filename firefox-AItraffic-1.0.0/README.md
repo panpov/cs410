@@ -1,4 +1,4 @@
-# AI Chatbot Traffic Share (Firefox extension)
+# AI Chatbot Traffic Share (Firefox and Chrome extension)
 
 Measures the bytes your browser **sends** while using ChatGPT, Gemini and Claude,
 compared with all other websites, and shows AI's share of your outgoing web traffic.
@@ -22,13 +22,17 @@ Only running totals are stored, locally, in the extension's storage. Nothing is 
 - File uploads report no size to extensions and count as 0 body bytes.
 - WebSocket frames are not visible to `webRequest` (only the handshake is counted).
 - Only bytes *sent* are counted, not received.
-- Desktop/mobile chatbot apps and other browsers are not covered.
+- Desktop/mobile chatbot apps are not covered.
+- On Chrome, the background script is a service worker and may miss request-body
+  bytes if it is suspended between `onBeforeRequest` and `onSendHeaders`.
+  Header bytes are still counted. Chrome also lacks Firefox's `frameAncestors`,
+  so attribution uses the tab URL / initiator origin instead.
 
 To add a chatbot, add its domains to `CHATBOTS` in `background.js` and a display name to `NAMES` in `popup.js`.
 
 ## 1. Test locally
 
-**Option A — no tools needed**
+**Firefox — no tools needed**
 1. Open Firefox (version 140 or later) and go to `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on…** and select `manifest.json` in this folder.
 3. Click the toolbar icon (puzzle piece menu if it's not pinned). If the popup asks for
@@ -37,7 +41,18 @@ To add a chatbot, add its domains to `CHATBOTS` in `background.js` and a display
 
 Temporary add-ons are removed when Firefox restarts.
 
-**Option B — web-ext (auto-reload while you edit)**
+**Chrome / Chromium — no tools needed**
+1. Open Chrome and go to `chrome://extensions`.
+2. Turn on **Developer mode** (top right).
+3. Click **Load unpacked** and select **this folder** (`firefox-AItraffic-1.0.0`),
+   not `manifest.json` itself.
+4. Pin the extension from the puzzle-piece menu and open the popup. Chrome grants
+   host access at install time; you should not need the Grant access button.
+5. Browse normally, then use ChatGPT/Gemini/Claude and watch the numbers change.
+
+Unpacked Chrome extensions stay loaded across restarts until you remove them.
+
+**Firefox with web-ext (auto-reload while you edit)**
 ```
 npm install -g web-ext
 web-ext run          # launches Firefox with the extension loaded

@@ -1,3 +1,5 @@
+const api = typeof browser !== "undefined" ? browser : chrome;
+
 const NAMES = { chatgpt: "ChatGPT", gemini: "Gemini", claude: "Claude" };
 
 function fmtBytes(n) {
@@ -47,22 +49,22 @@ function render(stats) {
 }
 
 async function refresh() {
-  const stats = await browser.runtime.sendMessage({ type: "get" });
+  const stats = await api.runtime.sendMessage({ type: "get" });
   if (stats) render(stats);
 }
 
 async function checkPermission() {
-  const ok = await browser.permissions.contains({ origins: ["<all_urls>"] });
+  const ok = await api.permissions.contains({ origins: ["<all_urls>"] });
   document.getElementById("perm").style.display = ok ? "none" : "block";
 }
 
 document.getElementById("grant").addEventListener("click", async () => {
-  await browser.permissions.request({ origins: ["<all_urls>"] });
+  await api.permissions.request({ origins: ["<all_urls>"] });
   checkPermission();
 });
 
 document.getElementById("reset").addEventListener("click", async () => {
-  render(await browser.runtime.sendMessage({ type: "reset" }));
+  render(await api.runtime.sendMessage({ type: "reset" }));
 });
 
 checkPermission();

@@ -1,14 +1,5 @@
 const api = typeof browser !== "undefined" ? browser : chrome;
 
-const NAMES = { chatgpt: "ChatGPT", gemini: "Gemini", claude: "Claude" };
-
-function fmtBytes(n) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return (i === 0 ? n : n.toFixed(1)) + " " + units[i];
-}
-
 function row(label, bucket, cls = "") {
   const tr = document.createElement("tr");
   if (cls) tr.className = cls;
@@ -23,17 +14,15 @@ function row(label, bucket, cls = "") {
 }
 
 function render(stats) {
-  const ai = { bytes: 0, requests: 0 };
-  for (const b of Object.values(stats.ai)) { ai.bytes += b.bytes; ai.requests += b.requests; }
+  stats = ensureShape(stats);
+  const ai = sumAi(stats.ai);
   const non = stats.nonAi;
   const total = ai.bytes + non.bytes;
 
-  // Share of all outgoing traffic: AI / (AI + non-AI)
   const share = total ? (ai.bytes / total) * 100 : 0;
   document.getElementById("share").textContent = total ? share.toFixed(2) + "%" : "–";
   document.getElementById("meter").style.width = share + "%";
 
-  // Ratio: AI / non-AI
   document.getElementById("ratio").textContent = non.bytes
     ? `AI ÷ non-AI ratio: ${(ai.bytes / non.bytes).toFixed(4)} (${((ai.bytes / non.bytes) * 100).toFixed(2)}%)`
     : "";
@@ -58,13 +47,30 @@ async function checkPermission() {
   document.getElementById("perm").style.display = ok ? "none" : "block";
 }
 
-document.getElementById("grant").addEventListener("click", async () => {
+async function openDashboard(event) {
+  if (event) event.preventDefault();
+  await api.runtime.sendMessage({ type: "openDashboard" });
+  window.close();
+}
+
+document.getElementById("grant").addEventListener("click", async (event) => {
+  event.stopPropagation();
   await api.permissions.request({ origins: ["<all_urls>"] });
   checkPermission();
 });
 
-document.getElementById("reset").addEventListener("click", async () => {
+document.getElementById("reset").addEventListener("click", async (event) => {
+  event.stopPropagation();
   render(await api.runtime.sendMessage({ type: "reset" }));
+});
+
+document.getElementById("open").addEventListener("click", openDashboard);
+document.getElementById("summary").addEventListener("click", openDashboard);
+document.getElementById("summary").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    openDashboard(event);
+  }
 });
 
 checkPermission();

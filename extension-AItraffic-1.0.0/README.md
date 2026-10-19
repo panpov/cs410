@@ -16,6 +16,9 @@ Only running totals are stored, locally, in the extension's storage. Nothing is 
   - **AI share** = AI bytes ÷ (AI bytes + non-AI bytes) — a true percentage of all traffic.
   - **AI ÷ non-AI ratio** — the ratio as originally specified.
   - Bytes and request counts per chatbot and for other websites.
+- **Detailed stats tab:** click the popup summary or **Open detailed stats** to open a full
+  page with per-chatbot breakdowns, last-24-hour and last-30-day charts, and a daily table.
+  Hourly/daily history is kept locally (48 hours and 30 days). Lifetime totals remain.
 
 ### Known limitations
 - Headers are estimated; HTTP/2 and HTTP/3 compress headers, so real wire size is smaller.
@@ -28,7 +31,7 @@ Only running totals are stored, locally, in the extension's storage. Nothing is 
   Header bytes are still counted. Chrome also lacks Firefox's `frameAncestors`,
   so attribution uses the tab URL / initiator origin instead.
 
-To add a chatbot, add its domains to `CHATBOTS` in `background.js` and a display name to `NAMES` in `popup.js`.
+To add a chatbot, add its domains, display name, and color to `stats-lib.js`.
 
 ## 1. Test locally
 
@@ -48,7 +51,9 @@ Temporary add-ons are removed when Firefox restarts.
    not `manifest.json` itself.
 4. Pin the extension from the puzzle-piece menu and open the popup. Chrome grants
    host access at install time; you should not need the Grant access button.
-5. Browse normally, then use ChatGPT/Gemini/Claude and watch the numbers change.
+5. Click the summary or **Open detailed stats** to open the full report in a tab.
+6. Browse normally, then use ChatGPT/Gemini/Claude and watch the numbers change.
+   After a code change, click **Reload** on `chrome://extensions`.
 
 Unpacked Chrome extensions stay loaded across restarts until you remove them.
 
@@ -75,8 +80,9 @@ web-ext lint         # catches problems AMO reviewers would flag
 ```
 web-ext build        # creates web-ext-artifacts/ai_chatbot_traffic_share-1.0.0.zip
 ```
-Or zip the four files (`manifest.json`, `background.js`, `popup.html`, `popup.js`) so
-`manifest.json` is at the root of the zip, not inside a folder.
+Or zip the extension files (`manifest.json`, `background.js`, `stats-lib.js`, `popup.html`,
+`popup.js`, `dashboard.html`, `dashboard.js`) so `manifest.json` is at the root of the zip,
+not inside a folder.
 
 ## 4. Submit to addons.mozilla.org (AMO)
 
@@ -91,8 +97,8 @@ Or zip the four files (`manifest.json`, `background.js`, `popup.html`, `popup.js
    (If you later add a build step, AMO requires the original source plus build instructions.)
 5. Fill in the listing: summary, description, category, screenshots of the popup.
 6. **Privacy policy:** required in practice because the extension observes all browsing
-   activity. State plainly that it records only byte and request totals per category,
-   stores them locally, and never transmits them.
+   activity. State plainly that it records only byte and request totals per category
+   (including hourly and daily aggregates), stores them locally, and never transmits them.
 7. **Notes to reviewer** — justify each permission specifically, for example:
    - `webRequest` + `<all_urls>`: reads request sizes on all sites to compare chatbot
      traffic with other traffic; URLs are used only to classify the request and are not stored.

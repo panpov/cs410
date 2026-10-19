@@ -3,23 +3,13 @@
 // the request. Requests made from a chatbot page count toward that chatbot;
 // everything else counts as non-AI. Only totals are stored, locally.
 
+importScripts("stats-lib.js");
+
 const api = typeof browser !== "undefined" ? browser : chrome;
-
-const CHATBOTS = {
-  chatgpt: ["chatgpt.com", "chat.openai.com"],
-  gemini: ["gemini.google.com"],
-  claude: ["claude.ai"],
-};
-
-function emptyStats() {
-  const ai = {};
-  for (const name of Object.keys(CHATBOTS)) ai[name] = { bytes: 0, requests: 0 };
-  return { since: Date.now(), ai, nonAi: { bytes: 0, requests: 0 } };
-}
 
 let stats = emptyStats();
 const ready = api.storage.local.get("stats").then(({ stats: saved }) => {
-  if (saved) stats = saved;
+  if (saved) stats = ensureShape(saved);
 });
 
 let saveTimer = null;
@@ -129,10 +119,7 @@ api.webRequest.onSendHeaders.addListener(
     const bytes = body + headerBytes(details);
 
     await ready;
-    const bot = chatbotFor(await pageUrlOf(details));
-    const bucket = bot ? stats.ai[bot] : stats.nonAi;
-    bucket.bytes += bytes;
-    bucket.requests += 1;
+    record(stats, chatbotFor(await pageUrlOf(details)), bytes);
     scheduleSave();
   },
   { urls: ["<all_urls>"] },
@@ -143,7 +130,22 @@ const forget = (details) => pendingBodies.delete(details.requestId);
 api.webRequest.onCompleted.addListener(forget, { urls: ["<all_urls>"] });
 api.webRequest.onErrorOccurred.addListener(forget, { urls: ["<all_urls>"] });
 
-// ---- Messages from the popup ---------------------------------------------
+async function openDashboard() {
+  const url = api.runtime.getURL("dashboard.html");
+  const existing = await api.tabs.query({ url });
+  if (existing[0]) {
+    await api.tabs.update(existing[0].id, { active: true });
+    if (api.windows && existing[0].windowId != null) {
+      try {
+        await api.windows.update(existing[0].windowId, { focused: true });
+      } catch {}
+    }
+    return;
+  }
+  await api.tabs.create({ url });
+}
+
+// ---- Messages from the popup / dashboard ---------------------------------
 // return true + sendResponse works in both Firefox and Chrome MV3.
 
 api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -157,6 +159,11 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       stats = emptyStats();
       await api.storage.local.set({ stats });
       sendResponse(stats);
+      return;
+    }
+    if (msg && msg.type === "openDashboard") {
+      await openDashboard();
+      sendResponse(true);
     }
   })();
   return true;

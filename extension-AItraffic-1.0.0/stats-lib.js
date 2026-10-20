@@ -1,0 +1,307 @@
+const CHATBOTS = {
+  chatgpt: ["chatgpt.com", "chat.openai.com"],
+  gemini: ["gemini.google.com"],
+  claude: ["claude.ai"],
+};
+
+const NAMES = { chatgpt: "ChatGPT", gemini: "Gemini", claude: "Claude" };
+const COLORS = {
+  chatgpt: "#0f9d76",
+  gemini: "#4b8bf5",
+  claude: "#d97757",
+  other: "#c4bdb3",
+  ai: "#c4552d",
+};
+
+// POST/PUT path fragments that usually mean a model completion, not page assets.
+const INFERENCE_HINTS = {
+  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation"],
+  gemini: ["streamgenerate", "generatecontent", "bardfrontendservice"],
+  claude: ["/completion", "append_message", "/v1/messages", "chat_conversations"],
+};
+
+const DAY_KEEP = 30;
+const HOUR_KEEP = 48;
+
+// ~386 g CO₂e / kWh — EPA eGRID U.S. average used when a vendor does not publish CO₂.
+const EPA_G_PER_WH = 0.386;
+
+const IMPACT_SCENARIOS = {
+  typical: {
+    id: "typical",
+    label: "Typical text prompt",
+    blurb:
+      "Median/average text query using 2025 company figures (OpenAI, Google) and Epoch AI for ChatGPT-class models. Training, images, and reasoning-heavy jobs are not included.",
+    perPrompt: {
+      chatgpt: { wh: 0.34, waterMl: 0.322, co2g: 0.34 * EPA_G_PER_WH },
+      gemini: { wh: 0.24, waterMl: 0.26, co2g: 0.03 },
+      claude: { wh: 0.3, waterMl: 0.3, co2g: 0.3 * EPA_G_PER_WH },
+    },
+  },
+  grid: {
+    id: "grid",
+    label: "US-average grid carbon",
+    blurb:
+      "Same electricity and water as a typical prompt, but CO₂ uses the U.S. grid average for every chatbot so vendor clean-energy purchases are not assumed.",
+    perPrompt: {
+      chatgpt: { wh: 0.34, waterMl: 0.322, co2g: 0.34 * EPA_G_PER_WH },
+      gemini: { wh: 0.24, waterMl: 0.26, co2g: 0.24 * EPA_G_PER_WH },
+      claude: { wh: 0.3, waterMl: 0.3, co2g: 0.3 * EPA_G_PER_WH },
+    },
+  },
+  high: {
+    id: "high",
+    label: "Heavier prompt",
+    blurb:
+      "Older ~3 Wh/query public estimates and a full-LCA-style water and carbon intensity (in the range of Mistral’s 2025 disclosure). Closer to long-context or reasoning-heavy use.",
+    perPrompt: {
+      chatgpt: { wh: 3, waterMl: 45, co2g: 1.14 },
+      gemini: { wh: 3, waterMl: 45, co2g: 1.14 },
+      claude: { wh: 3, waterMl: 45, co2g: 1.14 },
+    },
+  },
+};
+
+function emptyBot() {
+  return { bytes: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+}
+
+function emptyAi() {
+  const ai = {};
+  for (const name of Object.keys(CHATBOTS)) ai[name] = emptyBot();
+  return ai;
+}
+
+function emptyPeriod() {
+  return { ai: emptyAi(), nonAi: { bytes: 0, requests: 0 } };
+}
+
+function emptyStats() {
+  return { since: Date.now(), ai: emptyAi(), nonAi: { bytes: 0, requests: 0 }, days: {}, hours: {} };
+}
+
+function ensureBot(bucket) {
+  bucket.bytes = bucket.bytes || 0;
+  bucket.requests = bucket.requests || 0;
+  bucket.prompts = bucket.prompts || 0;
+  bucket.promptInBytes = bucket.promptInBytes || 0;
+  bucket.promptOutBytes = bucket.promptOutBytes || 0;
+  return bucket;
+}
+
+function ensureShape(stats) {
+  if (!stats) return emptyStats();
+  if (!stats.ai) stats.ai = emptyAi();
+  for (const name of Object.keys(CHATBOTS)) {
+    stats.ai[name] = ensureBot(stats.ai[name] || {});
+  }
+  if (!stats.nonAi) stats.nonAi = { bytes: 0, requests: 0 };
+  stats.nonAi.bytes = stats.nonAi.bytes || 0;
+  stats.nonAi.requests = stats.nonAi.requests || 0;
+  if (!stats.days) stats.days = {};
+  if (!stats.hours) stats.hours = {};
+  if (!stats.since) stats.since = Date.now();
+  return stats;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function dayKey(d = new Date()) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function hourKey(d = new Date()) {
+  return `${dayKey(d)}T${pad2(d.getHours())}`;
+}
+
+function looksLikePrompt(bot, url, method) {
+  if (!bot) return false;
+  const m = (method || "GET").toUpperCase();
+  if (m !== "POST" && m !== "PUT") return false;
+  const u = String(url || "").toLowerCase();
+  return (INFERENCE_HINTS[bot] || []).some((hint) => u.includes(hint));
+}
+
+function addToBucket(bucket, bot, bytes, isPrompt) {
+  const target = bot ? bucket.ai[bot] : bucket.nonAi;
+  target.bytes += bytes;
+  target.requests += 1;
+  if (bot && isPrompt) target.prompts = (target.prompts || 0) + 1;
+}
+
+function addPromptIO(bucket, bot, inBytes, outBytes) {
+  const target = bucket.ai[bot];
+  if (!target) return;
+  target.promptInBytes = (target.promptInBytes || 0) + (inBytes || 0);
+  target.promptOutBytes = (target.promptOutBytes || 0) + (outBytes || 0);
+}
+
+function pruneMap(map, keep) {
+  const keys = Object.keys(map).sort();
+  const drop = keys.length - keep;
+  if (drop <= 0) return;
+  for (let i = 0; i < drop; i++) delete map[keys[i]];
+}
+
+function withPeriods(stats, fn) {
+  ensureShape(stats);
+  fn(stats);
+  const now = new Date();
+  const dk = dayKey(now);
+  const hk = hourKey(now);
+  if (!stats.days[dk]) stats.days[dk] = emptyPeriod();
+  fn(stats.days[dk]);
+  if (!stats.hours[hk]) stats.hours[hk] = emptyPeriod();
+  fn(stats.hours[hk]);
+  pruneMap(stats.days, DAY_KEEP);
+  pruneMap(stats.hours, HOUR_KEEP);
+}
+
+function record(stats, bot, bytes, isPrompt) {
+  withPeriods(stats, (bucket) => addToBucket(bucket, bot, bytes, isPrompt));
+}
+
+function recordPromptIO(stats, bot, inBytes, outBytes) {
+  if (!bot) return;
+  withPeriods(stats, (bucket) => addPromptIO(bucket, bot, inBytes, outBytes));
+}
+
+function sumAi(ai) {
+  const out = { bytes: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+  for (const b of Object.values(ai || {})) {
+    out.bytes += b.bytes || 0;
+    out.requests += b.requests || 0;
+    out.prompts += b.prompts || 0;
+    out.promptInBytes += b.promptInBytes || 0;
+    out.promptOutBytes += b.promptOutBytes || 0;
+  }
+  return out;
+}
+
+// OpenAI-style English rule of thumb: ~4 characters ≈ 1 token.
+function bytesToTokens(n) {
+  return Math.max(0, Math.round((n || 0) / 4));
+}
+
+function tokensOf(bucket) {
+  return {
+    in: bytesToTokens(bucket.promptInBytes),
+    out: bytesToTokens(bucket.promptOutBytes),
+  };
+}
+
+function fmtTokens(n) {
+  n = n || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M tok";
+  if (n >= 1000) return (n / 1000).toFixed(1) + "k tok";
+  return Math.round(n).toLocaleString() + " tok";
+}
+
+function fmtBytes(n) {
+  n = n || 0;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return (i === 0 ? n : n.toFixed(1)) + " " + units[i];
+}
+
+function fmtWh(wh) {
+  if (!wh) return "0 Wh";
+  if (wh >= 1000) return (wh / 1000).toFixed(2) + " kWh";
+  if (wh >= 10) return wh.toFixed(1) + " Wh";
+  return wh.toFixed(2) + " Wh";
+}
+
+function fmtCo2(g) {
+  if (!g) return "0 g CO₂e";
+  if (g >= 1000) return (g / 1000).toFixed(2) + " kg CO₂e";
+  if (g >= 10) return g.toFixed(1) + " g CO₂e";
+  return g.toFixed(2) + " g CO₂e";
+}
+
+function fmtWater(ml) {
+  if (!ml) return "0 mL";
+  if (ml >= 1000) return (ml / 1000).toFixed(2) + " L";
+  if (ml >= 10) return ml.toFixed(1) + " mL";
+  return ml.toFixed(2) + " mL";
+}
+
+function lastHours(stats, n = 24) {
+  const out = [];
+  const d = new Date();
+  d.setMinutes(0, 0, 0);
+  for (let i = n - 1; i >= 0; i--) {
+    const t = new Date(d.getTime() - i * 3600000);
+    const key = hourKey(t);
+    out.push({
+      key,
+      label: pad2(t.getHours()) + ":00",
+      period: (stats.hours && stats.hours[key]) || emptyPeriod(),
+    });
+  }
+  return out;
+}
+
+function lastDays(stats, n = 30) {
+  const out = [];
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  for (let i = n - 1; i >= 0; i--) {
+    const t = new Date(d.getTime() - i * 86400000);
+    const key = dayKey(t);
+    out.push({
+      key,
+      label: pad2(t.getMonth() + 1) + "/" + pad2(t.getDate()),
+      period: (stats.days && stats.days[key]) || emptyPeriod(),
+    });
+  }
+  return out;
+}
+
+function impactFor(stats, scenarioId) {
+  const scenario = IMPACT_SCENARIOS[scenarioId] || IMPACT_SCENARIOS.typical;
+  const out = { wh: 0, waterMl: 0, co2g: 0, prompts: 0, byBot: {} };
+  for (const bot of Object.keys(CHATBOTS)) {
+    const prompts = (stats.ai[bot] && stats.ai[bot].prompts) || 0;
+    const f = scenario.perPrompt[bot];
+    const part = {
+      prompts,
+      wh: prompts * f.wh,
+      waterMl: prompts * f.waterMl,
+      co2g: prompts * f.co2g,
+    };
+    out.byBot[bot] = part;
+    out.wh += part.wh;
+    out.waterMl += part.waterMl;
+    out.co2g += part.co2g;
+    out.prompts += prompts;
+  }
+  return out;
+}
+
+function equivalents(impact) {
+  return {
+    phoneCharges: impact.wh / 12,
+    ledMinutes: (impact.wh / 10) * 60,
+    tvSeconds: (impact.wh / 100) * 3600,
+    cups: impact.waterMl / 237,
+    carMeters: (impact.co2g / 404) * 1609,
+  };
+}
+
+function periodMetric(period, bot, metric, scenarioId) {
+  const b = (period.ai && period.ai[bot]) || emptyBot();
+  if (metric === "requests") return b.requests || 0;
+  if (metric === "prompts") return b.prompts || 0;
+  if (metric === "tokens") return tokensOf(b).in + tokensOf(b).out;
+  if (metric === "energy") {
+    const f = (IMPACT_SCENARIOS[scenarioId] || IMPACT_SCENARIOS.typical).perPrompt[bot];
+    return (b.prompts || 0) * f.wh;
+  }
+  return b.bytes || 0;
+}

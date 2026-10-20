@@ -1,4 +1,4 @@
-# AI Chatbot Traffic Share (Firefox extension)
+# AI Chatbot Traffic Share (Firefox and Chrome extension)
 
 Measures the bytes your browser **sends** while using ChatGPT, Gemini and Claude,
 compared with all other websites, and shows AI's share of your outgoing web traffic.
@@ -16,19 +16,36 @@ Only running totals are stored, locally, in the extension's storage. Nothing is 
   - **AI share** = AI bytes ÷ (AI bytes + non-AI bytes) — a true percentage of all traffic.
   - **AI ÷ non-AI ratio** — the ratio as originally specified.
   - Bytes and request counts per chatbot and for other websites.
+- **Detailed stats tab:** click the popup summary or **Open detailed stats** to open a full
+  page with per-chatbot stacked charts, estimated tokens, and electricity / water / CO₂e.
+  Hourly/daily history is kept locally (48 hours and 30 days). Lifetime totals remain.
+- **Token estimates:** prompt request-body bytes ÷ 4 (~English tokenizer rule of thumb).
+  Output tokens use response `Content-Length` when it exists; streamed replies often report none.
+- **Environmental estimates:** packet size cannot measure GPU energy. The dashboard counts
+  likely prompt API calls (not every asset request) and multiplies by published per-query
+  factors, with typical / US-grid / heavier-prompt scenarios. See the dashboard methodology
+  note for sources and limits.
 
 ### Known limitations
 - Headers are estimated; HTTP/2 and HTTP/3 compress headers, so real wire size is smaller.
 - File uploads report no size to extensions and count as 0 body bytes.
 - WebSocket frames are not visible to `webRequest` (only the handshake is counted).
-- Only bytes *sent* are counted, not received.
-- Desktop/mobile chatbot apps and other browsers are not covered.
+- Traffic share still counts bytes *sent* only. Token output uses response
+  `Content-Length` on prompt calls when the server provides it.
+- Desktop/mobile chatbot apps are not covered.
+- Environmental figures are estimates from detected prompt API calls, not from packet
+  size. Completions sent over WebSockets, and prompts that do not match known URL
+  patterns, are missed. Non-prompt page requests are not treated as model queries.
+- On Chrome, the background script is a service worker and may miss request-body
+  bytes if it is suspended between `onBeforeRequest` and `onSendHeaders`.
+  Header bytes are still counted. Chrome also lacks Firefox's `frameAncestors`,
+  so attribution uses the tab URL / initiator origin instead.
 
-To add a chatbot, add its domains to `CHATBOTS` in `background.js` and a display name to `NAMES` in `popup.js`.
+To add a chatbot, add its domains, display name, and color to `stats-lib.js`.
 
 ## 1. Test locally
 
-**Option A — no tools needed**
+**Firefox — no tools needed**
 1. Open Firefox (version 140 or later) and go to `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on…** and select `manifest.json` in this folder.
 3. Click the toolbar icon (puzzle piece menu if it's not pinned). If the popup asks for
@@ -37,7 +54,20 @@ To add a chatbot, add its domains to `CHATBOTS` in `background.js` and a display
 
 Temporary add-ons are removed when Firefox restarts.
 
-**Option B — web-ext (auto-reload while you edit)**
+**Chrome / Chromium — no tools needed**
+1. Open Chrome and go to `chrome://extensions`.
+2. Turn on **Developer mode** (top right).
+3. Click **Load unpacked** and select **this folder** (`firefox-AItraffic-1.0.0`),
+   not `manifest.json` itself.
+4. Pin the extension from the puzzle-piece menu and open the popup. Chrome grants
+   host access at install time; you should not need the Grant access button.
+5. Click the summary or **Open detailed stats** to open the full report in a tab.
+6. Browse normally, then use ChatGPT/Gemini/Claude and watch the numbers change.
+   After a code change, click **Reload** on `chrome://extensions`.
+
+Unpacked Chrome extensions stay loaded across restarts until you remove them.
+
+**Firefox with web-ext (auto-reload while you edit)**
 ```
 npm install -g web-ext
 web-ext run          # launches Firefox with the extension loaded
@@ -60,8 +90,9 @@ web-ext lint         # catches problems AMO reviewers would flag
 ```
 web-ext build        # creates web-ext-artifacts/ai_chatbot_traffic_share-1.0.0.zip
 ```
-Or zip the four files (`manifest.json`, `background.js`, `popup.html`, `popup.js`) so
-`manifest.json` is at the root of the zip, not inside a folder.
+Or zip the extension files (`manifest.json`, `background.js`, `stats-lib.js`, `popup.html`,
+`popup.js`, `dashboard.html`, `dashboard.js`, `dashboard.css`, `images/`) so `manifest.json` is at the
+root of the zip, not inside a folder.
 
 ## 4. Submit to addons.mozilla.org (AMO)
 
@@ -76,8 +107,8 @@ Or zip the four files (`manifest.json`, `background.js`, `popup.html`, `popup.js
    (If you later add a build step, AMO requires the original source plus build instructions.)
 5. Fill in the listing: summary, description, category, screenshots of the popup.
 6. **Privacy policy:** required in practice because the extension observes all browsing
-   activity. State plainly that it records only byte and request totals per category,
-   stores them locally, and never transmits them.
+   activity. State plainly that it records only byte and request totals per category
+   (including hourly and daily aggregates), stores them locally, and never transmits them.
 7. **Notes to reviewer** — justify each permission specifically, for example:
    - `webRequest` + `<all_urls>`: reads request sizes on all sites to compare chatbot
      traffic with other traffic; URLs are used only to classify the request and are not stored.

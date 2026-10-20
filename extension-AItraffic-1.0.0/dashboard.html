@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI traffic & footprint</title>
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <div id="tip" hidden></div>
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Campus network · local only</p>
+        <h1>AI traffic & footprint</h1>
+        <div class="sub" id="since"></div>
+      </div>
+      <div class="actions">
+        <button id="refresh">Refresh</button>
+        <button class="danger" id="reset">Reset counts</button>
+      </div>
+    </header>
+
+    <section class="card banner">
+      <img src="images/hero-earth.jpg" alt="Stylized earth with leaves, water, and circuit traces">
+      <div class="banner-copy">
+        <strong>What this session is costing the planet</strong>
+        <p>Traffic share is measured. Energy, water, carbon, and tokens are estimates — so you can see the footprint hiding behind a chat box.</p>
+      </div>
+    </section>
+
+    <div class="hero">
+      <section class="card">
+        <div class="share" id="share">–</div>
+        <div class="share-label">of the bytes your browser sent went to AI chatbot pages</div>
+        <div class="mix" id="mix"></div>
+        <div class="mix-legend" id="mixLegend"></div>
+        <div class="kpis">
+          <div class="kpi"><div class="n" id="aiBytes">–</div><div class="l">Sent to AI chatbots</div></div>
+          <div class="kpi"><div class="n" id="otherBytes">–</div><div class="l">Sent to other websites</div></div>
+          <div class="kpi"><div class="n" id="prompts">–</div><div class="l">Detected prompts</div></div>
+          <div class="kpi"><div class="n" id="tokTotal">–</div><div class="l">Estimated tokens</div></div>
+        </div>
+      </section>
+      <section class="card env-lead">
+        <img class="env-art" src="images/hero-earth.jpg" alt="">
+        <h2>Estimated environmental impact</h2>
+        <p>Not measured from packet size. Counted from likely prompt API calls × published per-query factors.</p>
+        <div class="env-nums">
+          <div class="env-row"><span class="l">Electricity</span><span class="n" id="leadWh">–</span></div>
+          <div class="env-row"><span class="l">Carbon (CO₂e)</span><span class="n" id="leadCo2">–</span></div>
+          <div class="env-row"><span class="l">Water (cooling)</span><span class="n" id="leadWater">–</span></div>
+        </div>
+        <p class="mini" id="leadNote" style="color:var(--muted);font-size:12px;margin-top:14px"></p>
+      </section>
+    </div>
+
+    <h2>By chatbot <span class="hint">click a card to isolate it in the charts</span></h2>
+    <div class="bots" id="bots"></div>
+
+    <h2>Impact of detected prompts <span class="hint">choose a factor set</span></h2>
+    <div class="toolbar">
+      <div class="seg" id="scenarioSeg" role="tablist"></div>
+    </div>
+    <p class="sub" id="scenarioBlurb" style="margin:0 0 12px"></p>
+    <div class="impact-grid" id="impactGrid"></div>
+    <div class="eq" id="eq"></div>
+
+    <h2>Estimated token usage <span class="hint">~4 characters per token, from prompt bodies</span></h2>
+    <section class="card" id="tokenCard">
+      <img class="art" src="images/icon-tokens.jpg" alt="">
+      <div class="bot-bytes" id="tokenHeadline">–</div>
+      <div class="sub" id="tokenSub" style="margin-top:4px"></div>
+      <div class="split" id="tokenSplit"></div>
+      <div class="mix-legend" id="tokenLegend"></div>
+      <div class="token-bots" id="tokenBots"></div>
+    </section>
+    <details class="note">
+      <summary>How these numbers are estimated — and why bytes are not enough</summary>
+      <p>
+        Almost all of a chatbot’s energy, water, and carbon happens in the data center during model
+        inference, not in moving your packets. Request size is a poor proxy: a 2&nbsp;KB completion
+        can cost far more compute than a 200&nbsp;KB stylesheet.
+      </p>
+      <p>
+        This dashboard instead looks for <strong>likely prompt requests</strong> (POST/PUT calls to
+        ChatGPT conversation APIs, Gemini generate/stream endpoints, and Claude completion APIs)
+        and multiplies those counts by published per-prompt factors. URLs are classified in memory
+        and are not stored.
+      </p>
+      <p>
+        <strong>Typical text prompt:</strong> OpenAI (June 2025) ~0.34&nbsp;Wh and ~0.32&nbsp;mL water
+        per ChatGPT query; Google (May 2025) 0.24&nbsp;Wh, 0.26&nbsp;mL, 0.03&nbsp;g&nbsp;CO₂e for a
+        median Gemini Apps text prompt; Claude uses a mid estimate (~0.30&nbsp;Wh) because Anthropic
+        has not published a comparable figure. ChatGPT/Claude CO₂ uses EPA eGRID U.S. average
+        (~386&nbsp;g/kWh) because those vendors did not publish carbon per query.
+      </p>
+      <p>
+        <strong>US-average grid carbon</strong> keeps the same energy and water but applies that grid
+        factor to every bot, including Gemini. <strong>Heavier prompt</strong> uses ~3&nbsp;Wh (older
+        public estimates / long context) and LCA-style water and carbon similar to Mistral’s 2025
+        disclosure (45&nbsp;mL, 1.14&nbsp;g&nbsp;CO₂e).
+      </p>
+      <p>
+        <strong>Tokens</strong> are not reported by the chatbots. We estimate them as prompt
+        request-body bytes ÷ 4 (a common English tokenizer rule of thumb). That includes JSON
+        wrappers, so input tokens are a ceiling. Output tokens use <code>Content-Length</code>
+        when the reply is not streamed; streaming responses often have no length, so output
+        will look low.
+      </p>
+      <p>
+        These are order-of-magnitude estimates. They omit training, image generation, voice, and
+        WebSocket-only completions (which this extension cannot see). Page loads create many
+        non-prompt requests; those count toward traffic share, not toward this footprint.
+      </p>
+    </details>
+
+    <h2>Traffic over time</h2>
+    <section class="card chart-card">
+      <div class="toolbar">
+        <div class="seg" id="rangeSeg">
+          <button type="button" data-range="hours" aria-pressed="true">24 hours</button>
+          <button type="button" data-range="days7">7 days</button>
+          <button type="button" data-range="days30">30 days</button>
+        </div>
+        <div class="seg" id="metricSeg">
+          <button type="button" data-metric="bytes" aria-pressed="true">Bytes sent</button>
+          <button type="button" data-metric="requests">Requests</button>
+          <button type="button" data-metric="prompts">Prompts</button>
+          <button type="button" data-metric="tokens">Tokens</button>
+          <button type="button" data-metric="energy">Electricity</button>
+        </div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="chart"></div>
+      <div class="empty" id="chartEmpty" hidden></div>
+    </section>
+
+    <h2>Daily breakdown</h2>
+    <section class="card" style="padding:8px 16px 4px">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th class="num">ChatGPT</th>
+            <th class="num">Gemini</th>
+            <th class="num">Claude</th>
+            <th class="num">Prompts</th>
+            <th class="num">Tokens</th>
+            <th class="num">Other</th>
+            <th class="num">AI share</th>
+          </tr>
+        </thead>
+        <tbody id="dayRows"></tbody>
+      </table>
+    </section>
+    <p class="foot">
+      Bytes sent only (body plus an HTTP/1.1-style header estimate). Traffic is credited to the
+      top-level page. Nothing leaves this device.
+    </p>
+  </div>
+  <script src="stats-lib.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

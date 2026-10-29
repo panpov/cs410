@@ -11,7 +11,7 @@
   <div class="wrap">
     <header class="top">
       <div>
-        <p class="eyebrow">Campus network · local only</p>
+        <p class="eyebrow">Campus network · sharing is optional</p>
         <h1>AI traffic & footprint</h1>
         <div class="sub" id="since"></div>
       </div>
@@ -154,12 +154,29 @@
         <tbody id="dayRows"></tbody>
       </table>
     </section>
+    <section class="card share-box">
+      <h2 style="margin-top:0">Share anonymous totals</h2>
+      <p class="sub" style="margin-top:0">
+        Sends one JSON record of aggregate counts (bytes, requests, prompts, token estimates,
+        and hourly/daily totals) plus a random install id. No page URLs, prompt text, or account
+        info. You can read the exact payload before sending.
+      </p>
+      <div class="actions">
+        <button type="button" id="shareStats">Send my stats</button>
+      </div>
+      <p class="share-status" id="shareStatus" role="status"></p>
+      <details>
+        <summary>Preview JSON</summary>
+        <pre class="preview" id="sharePreview">Waiting for stats…</pre>
+      </details>
+    </section>
     <p class="foot">
       Bytes sent only (body plus an HTTP/1.1-style header estimate). Traffic is credited to the
-      top-level page. Nothing leaves this device.
+      top-level page. Totals stay on this device unless you press Send my stats.
     </p>
   </div>
   <script src="stats-lib.js"></script>
+  <script src="share-config.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>

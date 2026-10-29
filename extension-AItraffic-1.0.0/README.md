@@ -2,7 +2,8 @@
 
 Measures the bytes your browser **sends** while using ChatGPT, Gemini and Claude,
 compared with all other websites, and shows AI's share of your outgoing web traffic.
-Only running totals are stored, locally, in the extension's storage. Nothing is transmitted.
+Running totals are stored locally. Nothing is sent unless the user presses **Send my stats**
+on the dashboard, which uploads one anonymous JSON record to your Firebase database.
 
 ## What it measures
 
@@ -21,6 +22,8 @@ Only running totals are stored, locally, in the extension's storage. Nothing is 
   Hourly/daily history is kept locally (48 hours and 30 days). Lifetime totals remain.
 - **Token estimates:** prompt request-body bytes ÷ 4 (~English tokenizer rule of thumb).
   Output tokens use response `Content-Length` when it exists; streamed replies often report none.
+- **Optional share:** **Send my stats** uploads aggregate totals only (no URLs or prompt text)
+  to the Firebase Realtime Database URL in `share-config.js`. See below.
 - **Environmental estimates:** packet size cannot measure GPU energy. The dashboard counts
   likely prompt API calls (not every asset request) and multiplies by published per-query
   factors, with typical / US-grid / heavier-prompt scenarios. See the dashboard methodology
@@ -79,9 +82,10 @@ web-ext lint         # catches problems AMO reviewers would flag
 1. **Change the extension ID** in `manifest.json` → `browser_specific_settings.gecko.id`
    from `ai-traffic-share@example.com` to one you own, e.g. `ai-traffic-share@yourdomain.com`.
    It must stay the same for all future versions.
-2. Keep `data_collection_permissions: { "required": ["none"] }` only while the extension
-   transmits nothing. If you later send data to a server (e.g. for a campus-wide study),
-   you must declare the matching data categories and update your privacy policy.
+2. Optional sharing is already declared as `data_collection_permissions.optional: ["browsingActivity"]`
+   with `required: ["none"]`. Publish `database.rules.json` in the Firebase console (Realtime Database
+   → Rules) before collecting submissions. The Realtime Database URL in `.env` is copied into
+   gitignored `share-config.js`; extensions cannot read `.env`, and the URL is not a secret.
 3. Optionally add icons (48 and 96 px PNGs) via an `"icons"` key in the manifest.
 4. Run `web-ext lint` and fix any errors.
 
@@ -108,7 +112,8 @@ root of the zip, not inside a folder.
 5. Fill in the listing: summary, description, category, screenshots of the popup.
 6. **Privacy policy:** required in practice because the extension observes all browsing
    activity. State plainly that it records only byte and request totals per category
-   (including hourly and daily aggregates), stores them locally, and never transmits them.
+   (including hourly and daily aggregates), stores them locally, and transmits them only
+   if the user presses Send my stats.
 7. **Notes to reviewer** — justify each permission specifically, for example:
    - `webRequest` + `<all_urls>`: reads request sizes on all sites to compare chatbot
      traffic with other traffic; URLs are used only to classify the request and are not stored.

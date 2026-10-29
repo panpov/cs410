@@ -376,7 +376,8 @@ function render(stats) {
     bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes)
   );
   document.getElementById("since").textContent =
-    "Counting since " + new Date(stats.since).toLocaleString() + " · data stays on this device";
+    "Counting since " + new Date(stats.since).toLocaleString() + " · stays on this device unless you share it";
+  renderSharePreview(stats);
 
   renderMix(stats, ai, total);
   renderBots(stats, total, ai);
@@ -402,11 +403,117 @@ function wireSeg(id, attr, key) {
   });
 }
 
+function databaseUrl() {
+  const raw = typeof SHARE_DATABASE_URL === "string" ? SHARE_DATABASE_URL.trim() : "";
+  if (!raw) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = url.hostname;
+  const allowed = host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app");
+  if (url.protocol !== "https:" || !allowed) return null;
+  return raw.replace(/\/+$/, "");
+}
+
+function submissionBody(stats, installId) {
+  const s = ensureShape(stats);
+  return {
+    sentAt: Date.now(),
+    version: api.runtime.getManifest().version,
+    installId,
+    stats: {
+      since: s.since,
+      ai: s.ai,
+      nonAi: { bytes: s.nonAi.bytes, requests: s.nonAi.requests },
+      days: s.days,
+      hours: s.hours,
+    },
+  };
+}
+
+function renderSharePreview(stats) {
+  const el = document.getElementById("sharePreview");
+  if (!el || !stats) return;
+  el.textContent = JSON.stringify(submissionBody(stats, "assigned-when-you-send"), null, 2);
+}
+
+function setShareStatus(text, kind) {
+  const el = document.getElementById("shareStatus");
+  el.textContent = text;
+  el.className = "share-status" + (kind ? " " + kind : "");
+}
+
+async function ensureInstallId() {
+  const stored = await api.storage.local.get("installId");
+  if (stored.installId) return stored.installId;
+  const installId = crypto.randomUUID();
+  await api.storage.local.set({ installId });
+  return installId;
+}
+
 async function refresh() {
   if (state.hovering) return;
   const stats = await api.runtime.sendMessage({ type: "get" });
   if (stats) render(stats);
 }
+
+document.getElementById("shareStats").addEventListener("click", async () => {
+  const base = databaseUrl();
+  if (!base) {
+    setShareStatus("Sharing is not configured. Add the database URL to share-config.js.", "err");
+    return;
+  }
+  // Firefox-only. Chrome also exposes `browser` in some versions, but not getBrowserInfo.
+  const isFirefox = typeof browser !== "undefined" && typeof browser.runtime?.getBrowserInfo === "function";
+  if (isFirefox) {
+    let granted = false;
+    try {
+      granted = await browser.permissions.request({ data_collection: ["browsingActivity"] });
+    } catch {
+      granted = false;
+    }
+    if (!granted) {
+      setShareStatus("Firefox needs permission to transmit optional browsing totals before this can send.", "err");
+      return;
+    }
+  }
+  if (!state.stats) {
+    setShareStatus("Stats are still loading. Try again in a moment.", "err");
+    return;
+  }
+  const ok = confirm(
+    "Send anonymous aggregate totals to the study database?\n\n" +
+      "This includes byte, request, prompt, and token estimates, plus a random install id. " +
+      "It does not include page URLs or message text."
+  );
+  if (!ok) return;
+
+  const button = document.getElementById("shareStats");
+  button.disabled = true;
+  setShareStatus("Sending…");
+  try {
+    const installId = await ensureInstallId();
+    const body = submissionBody(state.stats, installId);
+    const response = await fetch(base + "/submissions.json", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = result && result.error ? result.error : response.status;
+      throw new Error(String(detail));
+    }
+    setShareStatus("Sent. Record id " + (result.name || "saved") + ".", "ok");
+  } catch (error) {
+    setShareStatus("Could not send: " + error.message + ". Check the database rules.", "err");
+  } finally {
+    button.disabled = false;
+  }
+});
 
 document.getElementById("refresh").addEventListener("click", refresh);
 document.getElementById("reset").addEventListener("click", async () => {

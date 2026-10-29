@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "submissions": {
+      ".read": false,
+      "$id": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['sentAt', 'version', 'installId', 'stats']) && newData.child('sentAt').isNumber() && newData.child('version').isString() && newData.child('version').val().length <= 20 && newData.child('installId').isString() && newData.child('installId').val().length === 36 && newData.child('stats').hasChild('since') && newData.child('stats').hasChild('ai') && newData.child('stats').hasChild('nonAi') && newData.child('stats').child('since').isNumber()"
+      }
+    }
+  }
+}

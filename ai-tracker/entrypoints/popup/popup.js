@@ -1,4 +1,11 @@
-const api = typeof browser !== "undefined" ? browser : chrome;
+import {
+  fmtBytes,
+  ensureShape,
+  sumAi,
+  NAMES,
+} from '@/utils/stats-lib.js';
+
+const api = browser;
 
 function row(label, bucket, cls = "") {
   const tr = document.createElement("tr");

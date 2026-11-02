@@ -194,3 +194,13 @@ td.num, th.num { text-align: right; }
   box-shadow: var(--shadow); white-space: pre-line;
 }
 .foot { color: var(--muted); font-size: 12px; margin-top: 22px; }
+.share-box h2 { margin-bottom: 6px; }
+.share-status { min-height: 1.2em; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.share-status.ok { color: #0f9d76; }
+.share-status.err { color: var(--accent); }
+.share-box details { margin-top: 12px; font-size: 13px; }
+.share-box summary { cursor: pointer; color: var(--fg); font-weight: 600; }
+pre.preview {
+  max-height: 200px; overflow: auto; background: var(--bg); color: var(--fg);
+  border-radius: 10px; padding: 10px 12px; font-size: 11px; line-height: 1.45;
+}

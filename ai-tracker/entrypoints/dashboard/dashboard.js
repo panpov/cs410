@@ -1,4 +1,27 @@
-const api = typeof browser !== "undefined" ? browser : chrome;
+import { SHARE_DATABASE_URL } from '@/utils/share-config.js';
+
+import {
+  CHATBOTS,
+  NAMES,
+  COLORS,
+  IMPACT_SCENARIOS,
+  fmtBytes,
+  fmtWh,
+  fmtCo2,
+  fmtWater,
+  fmtTokens,
+  lastHours,
+  lastDays,
+  periodMetric,
+  impactFor,
+  equivalents,
+  sumAi,
+  bytesToTokens,
+  tokensOf,
+  ensureShape,
+} from '@/utils/stats-lib.js';
+
+const api = browser;
 
 const state = {
   stats: null,

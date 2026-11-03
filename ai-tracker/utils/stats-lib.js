@@ -305,3 +305,28 @@ function periodMetric(period, bot, metric, scenarioId) {
   }
   return b.bytes || 0;
 }
+
+export {
+  CHATBOTS,
+  NAMES,
+  COLORS,
+  IMPACT_SCENARIOS,
+  emptyStats,
+  ensureShape,
+  record,
+  recordPromptIO,
+  looksLikePrompt,
+  sumAi,
+  bytesToTokens,
+  tokensOf,
+  fmtTokens,
+  fmtBytes,
+  fmtWh,
+  fmtCo2,
+  fmtWater,
+  lastHours,
+  lastDays,
+  impactFor,
+  equivalents,
+  periodMetric,
+};

@@ -4,12 +4,13 @@ import { defineConfig } from 'wxt';
 export default defineConfig({
   manifest: {
     name: "AI Chatbot Traffic Share",
-    version: "1.1.0",
+    version: "1.3.0",
     description: "Tracks AI sessions, traffic share, token counts, and environmental impact.",
     permissions: [
       "storage",
       "tabs",
-      "webRequest"
+      "webRequest",
+      "alarms"
     ],
     host_permissions: [
       "<all_urls>"
@@ -18,7 +19,7 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: "ai-traffic-tracker@campus.edu",
-        strict_min_version: "109.0"
+        strict_min_version: "128.0"
       }
     }
   }

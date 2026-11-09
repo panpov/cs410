@@ -15,7 +15,7 @@ const COLORS = {
 
 // POST/PUT path fragments that usually mean a model completion, not page assets.
 const INFERENCE_HINTS = {
-  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation"],
+  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation", "/backend-anon/conversation"],
   gemini: ["streamgenerate", "generatecontent", "bardfrontendservice"],
   claude: ["/completion", "append_message", "/v1/messages", "chat_conversations"],
 };
@@ -63,7 +63,7 @@ const IMPACT_SCENARIOS = {
 };
 
 function emptyBot() {
-  return { bytes: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+  return { bytes: 0, bytesIn: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
 }
 
 function emptyAi() {
@@ -73,7 +73,7 @@ function emptyAi() {
 }
 
 function emptyPeriod() {
-  return { ai: emptyAi(), nonAi: { bytes: 0, requests: 0 } };
+  return { ai: emptyAi(), nonAi: { bytes: 0, bytesIn: 0, requests: 0 } };
 }
 
 function emptyStats() {
@@ -82,6 +82,7 @@ function emptyStats() {
 
 function ensureBot(bucket) {
   bucket.bytes = bucket.bytes || 0;
+  bucket.bytesIn = bucket.bytesIn || 0;
   bucket.requests = bucket.requests || 0;
   bucket.prompts = bucket.prompts || 0;
   bucket.promptInBytes = bucket.promptInBytes || 0;
@@ -95,8 +96,9 @@ function ensureShape(stats) {
   for (const name of Object.keys(CHATBOTS)) {
     stats.ai[name] = ensureBot(stats.ai[name] || {});
   }
-  if (!stats.nonAi) stats.nonAi = { bytes: 0, requests: 0 };
+  if (!stats.nonAi) stats.nonAi = { bytes: 0, bytesIn: 0, requests: 0 };
   stats.nonAi.bytes = stats.nonAi.bytes || 0;
+  stats.nonAi.bytesIn = stats.nonAi.bytesIn || 0;
   stats.nonAi.requests = stats.nonAi.requests || 0;
   if (!stats.days) stats.days = {};
   if (!stats.hours) stats.hours = {};
@@ -116,12 +118,16 @@ function hourKey(d = new Date()) {
   return `${dayKey(d)}T${pad2(d.getHours())}`;
 }
 
-function looksLikePrompt(bot, url, method) {
+function matchesInference(bot, url) {
   if (!bot) return false;
-  const m = (method || "GET").toUpperCase();
-  if (m !== "POST" && m !== "PUT") return false;
   const u = String(url || "").toLowerCase();
   return (INFERENCE_HINTS[bot] || []).some((hint) => u.includes(hint));
+}
+
+function looksLikePrompt(bot, url, method) {
+  const m = (method || "GET").toUpperCase();
+  if (m !== "POST" && m !== "PUT") return false;
+  return matchesInference(bot, url);
 }
 
 function addToBucket(bucket, bot, bytes, isPrompt) {
@@ -136,6 +142,11 @@ function addPromptIO(bucket, bot, inBytes, outBytes) {
   if (!target) return;
   target.promptInBytes = (target.promptInBytes || 0) + (inBytes || 0);
   target.promptOutBytes = (target.promptOutBytes || 0) + (outBytes || 0);
+}
+
+function addReceived(bucket, bot, bytes) {
+  const target = bot ? bucket.ai[bot] : bucket.nonAi;
+  target.bytesIn = (target.bytesIn || 0) + bytes;
 }
 
 function pruneMap(map, keep) {
@@ -168,10 +179,33 @@ function recordPromptIO(stats, bot, inBytes, outBytes) {
   withPeriods(stats, (bucket) => addPromptIO(bucket, bot, inBytes, outBytes));
 }
 
+function recordReceived(stats, bot, bytes) {
+  if (!bytes) return;
+  withPeriods(stats, (bucket) => addReceived(bucket, bot, bytes));
+}
+
+// Extra body bytes the page measured (streamed responses, WebSocket frames).
+// Does not increment the request or prompt counters.
+function addByteTotals(stats, bot, sent, received) {
+  sent = sent || 0;
+  received = received || 0;
+  if (!sent && !received) return;
+  withPeriods(stats, (bucket) => {
+    const target = bot ? bucket.ai[bot] : bucket.nonAi;
+    if (sent) target.bytes += sent;
+    if (received) target.bytesIn = (target.bytesIn || 0) + received;
+  });
+}
+
+function trafficBytes(bucket) {
+  return (bucket.bytes || 0) + (bucket.bytesIn || 0);
+}
+
 function sumAi(ai) {
-  const out = { bytes: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+  const out = { bytes: 0, bytesIn: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
   for (const b of Object.values(ai || {})) {
     out.bytes += b.bytes || 0;
+    out.bytesIn += b.bytesIn || 0;
     out.requests += b.requests || 0;
     out.prompts += b.prompts || 0;
     out.promptInBytes += b.promptInBytes || 0;
@@ -299,11 +333,13 @@ function periodMetric(period, bot, metric, scenarioId) {
   if (metric === "requests") return b.requests || 0;
   if (metric === "prompts") return b.prompts || 0;
   if (metric === "tokens") return tokensOf(b).in + tokensOf(b).out;
+  if (metric === "sent") return b.bytes || 0;
+  if (metric === "received") return b.bytesIn || 0;
   if (metric === "energy") {
     const f = (IMPACT_SCENARIOS[scenarioId] || IMPACT_SCENARIOS.typical).perPrompt[bot];
     return (b.prompts || 0) * f.wh;
   }
-  return b.bytes || 0;
+  return trafficBytes(b);
 }
 
 export {
@@ -315,7 +351,11 @@ export {
   ensureShape,
   record,
   recordPromptIO,
+  recordReceived,
+  addByteTotals,
+  trafficBytes,
   looksLikePrompt,
+  matchesInference,
   sumAi,
   bytesToTokens,
   tokensOf,

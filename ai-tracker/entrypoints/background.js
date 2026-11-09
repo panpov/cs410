@@ -5,15 +5,23 @@ import {
   ensureShape,
   record,
   recordPromptIO,
+  recordReceived,
+  addByteTotals,
   looksLikePrompt
 } from '@/utils/stats-lib.js';
+import {
+  DAILY_SHARE_ALARM,
+  DAY_MS,
+  submissionBody,
+  postSubmission,
+} from '@/utils/share.js';
 
 export default defineBackground({
   type: 'module',
   main() {
     // AI Chatbot Traffic Share — background script.
-    // Counts bytes SENT by the browser, attributed to the top-level page that made
-    // the request. Requests made from a chatbot page count toward that chatbot;
+    // Counts bytes the browser sends and receives, attributed to the top-level
+    // page that made the request. Chatbot pages count toward that chatbot;
     // everything else counts as non-AI. Only totals are stored, locally.
     
     const api = browser;
@@ -108,11 +116,20 @@ export default defineBackground({
       text += "\r\n";
       return encoder.encode(text).length;
     }
+
+    function responseHeaderBytes(details) {
+      const status = details.statusLine || `HTTP/1.1 ${details.statusCode || 0}`;
+      let text = status + "\r\n";
+      for (const h of details.responseHeaders || []) text += `${h.name}: ${h.value || ""}\r\n`;
+      text += "\r\n";
+      return encoder.encode(text).length;
+    }
     
     // ---- Listeners ------------------------------------------------------------
     
     const pendingBodies = new Map(); // requestId -> body bytes
-    const pendingPrompts = new Map(); // requestId -> bot name
+    const pendingMeta = new Map(); // requestId -> { bot, prompt, body }
+    const meteredTabs = new Set(); // tabs where the page script is measuring bodies
     
     function contentLength(details) {
       const headers = details.responseHeaders || [];
@@ -141,17 +158,22 @@ export default defineBackground({
         const bytes = body + headerBytes(details);
         const syncBot = chatbotFor(pageUrlOfSync(details));
         const syncPrompt = looksLikePrompt(syncBot, details.url, details.method);
-        if (syncPrompt && syncBot) pendingPrompts.set(details.requestId, syncBot);
-    
+        pendingMeta.set(details.requestId, {
+          bot: syncBot,
+          prompt: !!(syncPrompt && syncBot && !meteredTabs.has(details.tabId)),
+          body,
+        });
+
         (async () => {
           await ready;
           const bot = chatbotFor(await pageUrlOf(details)) || syncBot;
           const isPrompt = looksLikePrompt(bot, details.url, details.method);
+          const metered = meteredTabs.has(details.tabId);
+          pendingMeta.set(details.requestId, { bot, prompt: !!(isPrompt && bot && !metered), body });
           record(stats, bot, bytes, isPrompt);
-          if (isPrompt && bot) {
-            pendingPrompts.set(details.requestId, bot);
-            recordPromptIO(stats, bot, body, 0);
-          }
+          // The page meter sends extracted text when it is installed. Until
+          // then, fall back to the raw request body so tokens still move.
+          if (isPrompt && bot && !metered) recordPromptIO(stats, bot, body, 0);
           scheduleSave();
         })();
       },
@@ -161,27 +183,63 @@ export default defineBackground({
     
     api.webRequest.onHeadersReceived.addListener(
       async (details) => {
-        const bot = pendingPrompts.get(details.requestId);
-        if (!bot) return;
-        pendingPrompts.delete(details.requestId);
-        const outBytes = contentLength(details);
-        if (!outBytes) return;
+        if (shouldIgnore(details)) return;
+        if (details.fromCache) return;
+        const meta = pendingMeta.get(details.requestId);
+        const bot = (meta && meta.bot) || chatbotFor(pageUrlOfSync(details));
+        const bodyLen = contentLength(details);
+        const received = bodyLen + responseHeaderBytes(details);
         await ready;
-        recordPromptIO(stats, bot, 0, outBytes);
+        recordReceived(stats, bot, received);
+        if (meta && meta.prompt && bodyLen && !meteredTabs.has(details.tabId)) {
+          recordPromptIO(stats, meta.bot, 0, bodyLen);
+        }
         scheduleSave();
       },
       { urls: ["<all_urls>"] },
       ["responseHeaders"]
     );
     
-    api.webRequest.onCompleted.addListener(
-      (details) => pendingBodies.delete(details.requestId),
-      { urls: ["<all_urls>"] }
-    );
-    api.webRequest.onErrorOccurred.addListener((details) => {
+    const forget = (details) => {
       pendingBodies.delete(details.requestId);
-      pendingPrompts.delete(details.requestId);
-    }, { urls: ["<all_urls>"] });
+      pendingMeta.delete(details.requestId);
+    };
+
+    function clampBytes(value) {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.min(Math.round(n), 8_000_000);
+    }
+
+    // Body bytes the chatbot page actually read. Headers and Content-Length
+    // are already counted above, so a body is added only when the response
+    // had no length (the usual case for a streamed reply).
+    function markMetered(sender) {
+      if (sender && sender.tab && sender.tab.id >= 0) meteredTabs.add(sender.tab.id);
+    }
+
+    if (api.tabs && api.tabs.onRemoved) {
+      api.tabs.onRemoved.addListener((tabId) => meteredTabs.delete(tabId));
+    }
+
+    function applyMeter(sender, msg) {
+      if (!sender || sender.id !== api.runtime.id) return false;
+      markMetered(sender);
+      const bot = chatbotFor(sender.url || (sender.tab && sender.tab.url) || "");
+      if (!bot) return false;
+      const extraIn = msg.hasContentLength ? 0 : clampBytes(msg.receivedBody);
+      const wsSent = clampBytes(msg.wsSent);
+      const wsReceived = clampBytes(msg.wsReceived);
+      const promptIn = clampBytes(msg.promptInTextBytes);
+      const promptOut = clampBytes(msg.promptOutTextBytes);
+      if (!extraIn && !wsSent && !wsReceived && !promptIn && !promptOut) return false;
+      addByteTotals(stats, bot, wsSent, extraIn + wsReceived);
+      if (promptIn || promptOut) recordPromptIO(stats, bot, promptIn, promptOut);
+      scheduleSave();
+      return true;
+    }
+    api.webRequest.onCompleted.addListener(forget, { urls: ["<all_urls>"] });
+    api.webRequest.onErrorOccurred.addListener(forget, { urls: ["<all_urls>"] });
     
     async function openDashboard() {
       const url = api.runtime.getURL("dashboard.html");
@@ -197,11 +255,78 @@ export default defineBackground({
       }
       await api.tabs.create({ url });
     }
+
+    async function shareStatus() {
+      const stored = await api.storage.local.get(["autoShare", "lastShareAt", "lastShareId", "installId"]);
+      return {
+        autoShare: !!stored.autoShare,
+        lastShareAt: stored.lastShareAt || null,
+        lastShareId: stored.lastShareId || null,
+        configured: true,
+      };
+    }
+
+    async function scheduleDailyShare() {
+      if (!api.alarms) return;
+      await api.alarms.clear(DAILY_SHARE_ALARM);
+      await api.alarms.create(DAILY_SHARE_ALARM, {
+        delayInMinutes: 24 * 60,
+        periodInMinutes: 24 * 60,
+      });
+    }
+
+    async function stopShare() {
+      await api.storage.local.set({ autoShare: false });
+      if (api.alarms) await api.alarms.clear(DAILY_SHARE_ALARM);
+      return shareStatus();
+    }
+
+    async function performShare(reason) {
+      await ready;
+      const stored = await api.storage.local.get("installId");
+      const installId = stored.installId || crypto.randomUUID();
+      const body = submissionBody(stats, installId, {
+        version: api.runtime.getManifest().version,
+        reason,
+      });
+      const result = await postSubmission(body);
+      const lastShareAt = Date.now();
+      await api.storage.local.set({
+        installId,
+        autoShare: true,
+        lastShareAt,
+        lastShareId: result.name || "",
+      });
+      await scheduleDailyShare();
+      return {
+        ok: true,
+        name: result.name || "",
+        autoShare: true,
+        lastShareAt,
+        lastShareId: result.name || "",
+      };
+    }
+
+    if (api.alarms) {
+      api.alarms.onAlarm.addListener((alarm) => {
+        if (alarm.name !== DAILY_SHARE_ALARM) return;
+        performShare("daily").catch(() => {});
+      });
+    }
+
+    ready.then(async () => {
+      const stored = await api.storage.local.get(["autoShare", "lastShareAt"]);
+      if (!stored.autoShare) return;
+      await scheduleDailyShare();
+      if (!stored.lastShareAt || Date.now() - stored.lastShareAt >= DAY_MS) {
+        performShare("daily").catch(() => {});
+      }
+    });
     
     // ---- Messages from the popup / dashboard ---------------------------------
     // return true + sendResponse works in both Firefox and Chrome MV3.
     
-    api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       (async () => {
         await ready;
         if (msg && msg.type === "get") {
@@ -217,6 +342,31 @@ export default defineBackground({
         if (msg && msg.type === "openDashboard") {
           await openDashboard();
           sendResponse(true);
+          return;
+        }
+        if (msg && msg.type === "share") {
+          try {
+            sendResponse(await performShare("manual"));
+          } catch (error) {
+            sendResponse({ ok: false, error: error.message || String(error) });
+          }
+          return;
+        }
+        if (msg && msg.type === "shareStatus") {
+          sendResponse(await shareStatus());
+          return;
+        }
+        if (msg && msg.type === "stopShare") {
+          sendResponse(await stopShare());
+          return;
+        }
+        if (msg && msg.type === "meterReady") {
+          markMetered(sender);
+          sendResponse(true);
+          return;
+        }
+        if (msg && msg.type === "meter") {
+          sendResponse(applyMeter(sender, msg));
         }
       })();
       return true;

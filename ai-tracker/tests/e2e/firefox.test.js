@@ -59,6 +59,9 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
     await button("All bytes");
     await button("Sent", true);
     await button("Received", true);
+    await button("Electricity", true);
+    await button("Water", true);
+    await button("CO₂", true);
     await button("Send my stats");
     await elementShown(By.css("#leadWh"));
     await elementShown(By.css("#leadWater"));

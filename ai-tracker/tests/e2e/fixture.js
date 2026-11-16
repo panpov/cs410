@@ -107,15 +107,15 @@ export function requestBody(botName, text) {
   return JSON.stringify({ contents: [{ role: "user", parts: [{ text }] }] });
 }
 
-// Runs one simulated exchange through the same functions the extension uses normally.
-// record() counts the prompt. The page meter extracts the message text, and
-// applyMeterUpdate() stores those byte counts. Tokens come from bytesToTokens.
+// Runs one simulated exchange through the same functions the extension uses.
+// On a chatbot page the meter owns the prompt count, because webRequest often
+// cannot see Gemini's form body. record() still counts the request bytes.
 function accountSimulatedPrompt(stats, bot, prompt) {
   const url = `https://${bot.host}${bot.path}?prompt=${prompt.id}`;
   const body = requestBody(bot.name, prompt.text);
   const stream = streamFor(bot.name, prompt.reply);
   const isPrompt = looksLikePrompt(bot.name, url, "POST");
-  record(stats, bot.name, utf8Length(body), isPrompt);
+  record(stats, bot.name, utf8Length(body), false);
   const input = extractPromptInput(body);
   const reply = extractReply(stream);
   const promptIn = !isPrompt ? 0 : (input.recognized ? input.bytes : utf8Length(body));

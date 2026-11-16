@@ -114,6 +114,8 @@ for (const target of browserTargets()) {
       await expect(dashboard.locator("#leadWater")).toBeVisible();
       await expect(dashboard.locator("#leadCo2")).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "Electricity" })).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "Water" })).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "CO₂", exact: true })).toBeVisible();
       await dashboard.getByRole("button", { name: "Received", exact: true }).click();
       await expect(dashboard.getByRole("button", { name: "Received", exact: true })).toHaveAttribute("aria-pressed", "true");
       await dashboard.close();

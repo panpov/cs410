@@ -36,6 +36,8 @@ const state = {
 function fmtMetric(metric, value) {
   if (metric === "bytes" || metric === "sent" || metric === "received") return fmtBytes(value);
   if (metric === "energy") return fmtWh(value);
+  if (metric === "water") return fmtWater(value);
+  if (metric === "co2") return fmtCo2(value);
   if (metric === "tokens") return fmtTokens(value);
   return Math.round(value).toLocaleString();
 }
@@ -160,7 +162,7 @@ function renderChart() {
   if (!hasAny(series)) {
     empty.hidden = false;
     empty.textContent =
-      state.metric === "prompts" || state.metric === "energy" || state.metric === "tokens"
+      state.metric === "prompts" || state.metric === "energy" || state.metric === "water" || state.metric === "co2" || state.metric === "tokens"
         ? "No prompts detected yet. Ask ChatGPT, Gemini, or Claude something, then refresh. Hourly history starts after this update."
         : "No traffic in this range yet. Browse as usual; bars fill in as requests are counted.";
   } else {

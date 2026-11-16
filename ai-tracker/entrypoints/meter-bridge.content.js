@@ -19,18 +19,13 @@ export default defineContentScript({
       window.postMessage({ source: "ai-traffic-meter-ready" }, location.origin);
     }
 
-    let toldBackground = false;
-
     window.addEventListener("message", (event) => {
       if (event.source !== window) return;
       const data = event.data;
       if (!data) return;
       if (data.source === "ai-traffic-meter-alive") {
         window.postMessage({ source: "ai-traffic-meter-ack" }, location.origin);
-        if (!toldBackground) {
-          toldBackground = true;
-          browser.runtime.sendMessage({ type: "meterReady" }).catch(() => {});
-        }
+        browser.runtime.sendMessage({ type: "meterReady" }).catch(() => {});
         return;
       }
       if (data.source !== "ai-traffic-meter" || data.v !== 1) return;

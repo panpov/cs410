@@ -181,6 +181,12 @@ function addPromptIO(bucket, bot, inBytes, outBytes) {
   target.promptOutBytes = (target.promptOutBytes || 0) + (outBytes || 0);
 }
 
+function addPrompt(bucket, bot) {
+  const target = bucket.ai[bot];
+  if (!target) return;
+  target.prompts = (target.prompts || 0) + 1;
+}
+
 function addReceived(bucket, bot, bytes) {
   const target = bot ? bucket.ai[bot] : bucket.nonAi;
   target.bytesIn = (target.bytesIn || 0) + bytes;
@@ -214,6 +220,11 @@ function record(stats, bot, bytes, isPrompt) {
 function recordPromptIO(stats, bot, inBytes, outBytes) {
   if (!bot) return;
   withPeriods(stats, (bucket) => addPromptIO(bucket, bot, inBytes, outBytes));
+}
+
+function recordPrompt(stats, bot) {
+  if (!bot) return;
+  withPeriods(stats, (bucket) => addPrompt(bucket, bot));
 }
 
 function recordReceived(stats, bot, bytes) {
@@ -373,9 +384,12 @@ function periodMetric(period, bot, metric, scenarioId) {
   if (metric === "tokens") return tokensOf(b).in + tokensOf(b).out;
   if (metric === "sent") return b.bytes || 0;
   if (metric === "received") return b.bytesIn || 0;
-  if (metric === "energy") {
+  if (metric === "energy" || metric === "water" || metric === "co2") {
     const f = (IMPACT_SCENARIOS[scenarioId] || IMPACT_SCENARIOS.typical).perPrompt[bot];
-    return (b.prompts || 0) * f.wh;
+    const prompts = b.prompts || 0;
+    if (metric === "water") return prompts * f.waterMl;
+    if (metric === "co2") return prompts * f.co2g;
+    return prompts * f.wh;
   }
   return trafficBytes(b);
 }
@@ -389,6 +403,7 @@ export {
   ensureShape,
   record,
   recordPromptIO,
+  recordPrompt,
   recordReceived,
   addByteTotals,
   trafficBytes,

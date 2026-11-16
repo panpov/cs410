@@ -165,8 +165,11 @@ function mergeOps(ops) {
 
 function extractReply(raw) {
   const ops = opsFromRaw(raw);
-  if (!ops.length) return { text: "", recognized: false };
-  return { text: mergeOps(ops), recognized: true };
+  const gemini = geminiReplyText(raw);
+  const text = ops.length ? mergeOps(ops) : "";
+  if (gemini && gemini.length > text.length) return { text: gemini, recognized: true };
+  if (!text) return { text: "", recognized: false };
+  return { text, recognized: true };
 }
 
 function walkInput(node, texts, seen, depth) {
@@ -189,26 +192,120 @@ function walkInput(node, texts, seen, depth) {
   }
 }
 
-function geminiFormPrompt(bodyText) {
-  if (!bodyText.includes("f.req=")) return "";
-  let freq = "";
-  try {
-    freq = new URLSearchParams(bodyText).get("f.req") || "";
-  } catch {
+function geminiTurnPrompt(node, depth) {
+  if (depth > 14 || node == null) return "";
+  if (typeof node === "string") {
+    const trimmed = node.trim();
+    if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
+      try {
+        return geminiTurnPrompt(JSON.parse(trimmed), depth + 1);
+      } catch {
+        return "";
+      }
+    }
     return "";
   }
-  if (!freq) return "";
-  try {
-    const outer = JSON.parse(freq);
-    let inner = outer;
-    if (Array.isArray(outer) && typeof outer[1] === "string") inner = JSON.parse(outer[1]);
-    const head = Array.isArray(inner) ? inner[0] : null;
-    if (typeof head === "string" && head.trim()) return head;
-    if (Array.isArray(head) && typeof head[0] === "string" && head[0].trim()) return head[0];
-  } catch {
-    return "";
+  if (!Array.isArray(node)) return "";
+  // StreamGenerate user turn: [prompt, 0, null, images, ...].
+  if (
+    typeof node[0] === "string" &&
+    node[0].trim() &&
+    (node[1] === 0 || node[1] === 1) &&
+    node.length >= 5
+  ) {
+    return node[0];
+  }
+  // Older shape: [[prompt], null, null].
+  if (
+    Array.isArray(node[0]) &&
+    node[0].length === 1 &&
+    typeof node[0][0] === "string" &&
+    node[0][0].trim() &&
+    node.length >= 2
+  ) {
+    return node[0][0];
+  }
+  for (const item of node) {
+    const found = geminiTurnPrompt(item, depth + 1);
+    if (found) return found;
   }
   return "";
+}
+
+function geminiFormPrompt(bodyText) {
+  let payload = bodyText;
+  if (bodyText.includes("f.req=")) {
+    try {
+      payload = new URLSearchParams(bodyText).get("f.req") || "";
+    } catch {
+      return "";
+    }
+  }
+  if (!payload) return "";
+  try {
+    return geminiTurnPrompt(JSON.parse(payload), 0);
+  } catch {
+    return "";
+  }
+}
+
+function geminiPayloadText(payload) {
+  const group = Array.isArray(payload) ? payload[4] : null;
+  if (!Array.isArray(group)) return "";
+  let latest = "";
+  for (const part of group) {
+    if (!Array.isArray(part)) continue;
+    const values = part[1];
+    if (typeof values === "string" && values.trim()) latest = values;
+    else if (Array.isArray(values)) {
+      const strings = values.filter((value) => typeof value === "string" && value.trim());
+      if (strings.length) latest = strings[strings.length - 1];
+    }
+  }
+  return latest;
+}
+
+function geminiReplyText(raw) {
+  const text = String(raw || "").replace(/^\)\]\}'\s*/, "");
+  let best = "";
+  function consider(node, depth) {
+    if (depth > 16 || node == null) return;
+    if (typeof node === "string") {
+      const trimmed = node.trim();
+      if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
+        try {
+          consider(JSON.parse(trimmed), depth + 1);
+        } catch {
+          /* not a nested payload */
+        }
+      }
+      return;
+    }
+    if (!Array.isArray(node)) return;
+    if (node[0] === "wrb.fr") {
+      const piece = geminiPayloadText(node[2] && typeof node[2] === "string" ? safeJson(node[2]) : node[2]);
+      if (piece && piece.length >= best.length) best = piece;
+    }
+    for (const item of node) consider(item, depth + 1);
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || (trimmed[0] !== "[" && trimmed[0] !== "{")) continue;
+    try {
+      consider(JSON.parse(trimmed), 0);
+    } catch {
+      /* length prefixes and partial chunks are normal */
+    }
+  }
+  return best;
+}
+
+function safeJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 }
 
 function extractPromptInput(bodyText) {

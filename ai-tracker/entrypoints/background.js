@@ -137,11 +137,11 @@ export default defineBackground({
     function requestBodyText(requestBody) {
       if (!requestBody) return "";
       if (requestBody.formData) {
-        const pairs = [];
+        const params = new URLSearchParams();
         for (const [key, values] of Object.entries(requestBody.formData)) {
-          for (const value of values) pairs.push(key + "=" + value);
+          for (const value of values) params.append(key, value);
         }
-        return pairs.join("&");
+        return params.toString();
       }
       if (!requestBody.raw) return "";
       let size = 0;
@@ -194,9 +194,10 @@ export default defineBackground({
         (async () => {
           await ready;
           const bot = chatbotFor(await pageUrlOf(details)) || syncBot;
-          const isPrompt = pendingPrompts.has(details.requestId) || looksLikePrompt(bot, details.url, details.method);
+          const urlOrBody = pendingPrompts.has(details.requestId) || looksLikePrompt(bot, details.url, details.method);
           const metered = meteredTabs.has(details.tabId);
-          pendingMeta.set(details.requestId, { bot, prompt: !!(isPrompt && bot && !metered), body });
+          const isPrompt = urlOrBody && !metered;
+          pendingMeta.set(details.requestId, { bot, prompt: !!(isPrompt && bot), body });
           record(stats, bot, bytes, isPrompt);
           // The page meter sends extracted text when it is installed. Until
           // then, fall back to the raw request body so tokens still move.

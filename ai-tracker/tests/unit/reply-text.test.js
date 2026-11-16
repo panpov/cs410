@@ -63,6 +63,22 @@ test("Gemini's form body counts the typed prompt", () => {
   assert.equal(extracted.bytes, Buffer.byteLength("What is the capital of New Zealand?"));
 });
 
+test("Gemini's batched request and wrb reply carry the message text", () => {
+  const prompt = "What is the capital of New Zealand?";
+  const turn = [prompt, 0, null, [], null, null, 0];
+  const batched = JSON.stringify([[["PCck7e", JSON.stringify([turn]), null, "generic"]]]);
+  const body = new URLSearchParams({ "f.req": batched }).toString();
+  const extracted = extractPromptInput(body);
+  assert.equal(extracted.recognized, true);
+  assert.equal(extracted.bytes, Buffer.byteLength(prompt));
+
+  const payload = [null, ["c_1", "r_1"], null, null, [["rc_1", ["Wellington."], null, null, null, null, null, null, [1], "en"]]];
+  const raw = ")]}'\n120\n" + JSON.stringify([["wrb.fr", null, JSON.stringify(payload)]]);
+  const reply = extractReply(raw);
+  assert.equal(reply.recognized, true);
+  assert.equal(reply.text, "Wellington.");
+});
+
 test("unrelated JSON is not treated as a prompt or a reply", () => {
   assert.equal(extractPromptInput(JSON.stringify({ ok: true, n: 1 })).recognized, false);
   assert.equal(extractReply("not an event stream").recognized, false);

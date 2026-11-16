@@ -10,6 +10,7 @@ import {
   addByteTotals,
   looksLikePrompt,
   countsAsPrompt,
+  periodMetric,
   bytesToTokens,
   sumAi,
 } from "../../utils/stats-lib.js";
@@ -69,4 +70,12 @@ test("token estimate is about four bytes of message text", () => {
   recordPromptIO(stats, "chatgpt", 11, 11);
   assert.equal(bytesToTokens(stats.ai.chatgpt.promptInBytes), 3);
   assert.equal(bytesToTokens(stats.ai.chatgpt.promptOutBytes), 3);
+});
+
+test("the chart can show water and carbon for a detected prompt", () => {
+  const stats = emptyStats();
+  record(stats, "gemini", 10, true);
+  assert.ok(Math.abs(periodMetric(stats, "gemini", "energy", "typical") - 0.24) < 1e-9);
+  assert.ok(Math.abs(periodMetric(stats, "gemini", "water", "typical") - 0.26) < 1e-9);
+  assert.ok(Math.abs(periodMetric(stats, "gemini", "co2", "typical") - 0.03) < 1e-9);
 });

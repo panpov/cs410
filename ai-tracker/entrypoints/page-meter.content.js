@@ -1,7 +1,7 @@
 // Runs in the page's own JavaScript world so it can see fetch, XHR, and
 // WebSocket bodies. webRequest never receives those streamed bodies on
 // Chrome or Safari. Only byte counts leave this script — not URLs or text.
-import { CHATBOTS, looksLikePrompt, countsAsPrompt, matchesInference } from "@/utils/stats-lib.js";
+import { CHATBOTS, looksLikePrompt, countsAsPrompt } from "@/utils/stats-lib.js";
 import { extractPromptInput, extractReply, utf8Length } from "@/utils/reply-text.js";
 
 const MATCHES = [
@@ -41,7 +41,6 @@ export default defineContentScript({
       if (!data) return;
       if (data.source === "ai-traffic-meter-ack") {
         acked = true;
-        window.clearInterval(pulseTimer);
         return;
       }
       if (data.source !== "ai-traffic-meter-ready") return;
@@ -50,15 +49,20 @@ export default defineContentScript({
     });
 
     let pulses = 0;
+    let pulseTimer = 0;
     function pulse() {
-      if (acked || pulses >= 40) {
-        window.clearInterval(pulseTimer);
-        return;
-      }
-      pulses += 1;
       window.postMessage({ source: "ai-traffic-meter-alive" }, location.origin);
     }
-    const pulseTimer = window.setInterval(pulse, 250);
+    function armPulse(delay) {
+      window.clearInterval(pulseTimer);
+      pulseTimer = window.setInterval(() => {
+        if (!acked && pulses >= 40) return;
+        if (!acked) pulses += 1;
+        pulse();
+        if (acked && delay !== 2000) armPulse(2000);
+      }, delay);
+    }
+    armPulse(250);
     pulse();
 
     function report(fields) {
@@ -142,9 +146,9 @@ export default defineContentScript({
           /* opaque headers */
         }
         const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
-        const isPrompt = looksLikePrompt(bot, url, method);
+        const mayReply = looksLikePrompt(bot, url, method) || /batchexecute|bardchatui|streamgenerate|generatecontent/i.test(url);
         let copy = null;
-        if (response.body && (!hasContentLength || isPrompt)) {
+        if (response.body && (!hasContentLength || mayReply)) {
           try {
             copy = response.clone();
           } catch {
@@ -358,7 +362,10 @@ export default defineContentScript({
     window.WebSocket = MeteredWebSocket;
 
     function watchSocket(ws, url) {
-      const inference = matchesInference(bot, url);
+      // This script only runs on a chatbot page. The socket URL often does not
+      // contain the conversation path, which is how ChatGPT delivers the reply.
+      const inference = true;
+      void url;
       let reportedOut = 0;
       const nativeSend = ws.send;
       ws.send = function (data) {
@@ -433,22 +440,21 @@ export default defineContentScript({
         const source = config === undefined
           ? new NativeEventSource(url)
           : new NativeEventSource(url, config);
-        watchEvents(source, absoluteUrl(url));
+        watchEvents(source);
         return source;
       }
       MeteredEventSource.prototype = NativeEventSource.prototype;
       window.EventSource = MeteredEventSource;
     }
 
-    function watchEvents(source, url) {
-      const inference = matchesInference(bot, url);
+    function watchEvents(source) {
       let raw = "";
       let reportedOut = 0;
       source.addEventListener("message", (event) => {
         const piece = typeof event.data === "string" ? event.data : "";
         const bytes = utf8Length(piece) + 7;
         let promptOut = 0;
-        if (inference && piece) {
+        if (piece) {
           raw += "data: " + piece + "\n";
           if (raw.length > 2_000_000) raw = raw.slice(-1_000_000);
           const reply = extractReply(raw);

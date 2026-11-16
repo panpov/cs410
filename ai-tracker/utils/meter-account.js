@@ -1,6 +1,6 @@
 // The part of the background script that stores a page-meter report.
 // The page meter decides the byte counts. This applies them to the stats.
-import { addByteTotals, recordPromptIO } from "./stats-lib.js";
+import { addByteTotals, recordPrompt, recordPromptIO } from "./stats-lib.js";
 
 function clampMeterBytes(value) {
   const n = Number(value);
@@ -16,6 +16,7 @@ export function applyMeterUpdate(stats, bot, msg) {
   const promptOut = clampMeterBytes(msg.promptOutTextBytes);
   if (!extraIn && !wsSent && !wsReceived && !promptIn && !promptOut) return false;
   addByteTotals(stats, bot, wsSent, extraIn + wsReceived);
+  if (promptIn) recordPrompt(stats, bot);
   if (promptIn || promptOut) recordPromptIO(stats, bot, promptIn, promptOut);
   return true;
 }

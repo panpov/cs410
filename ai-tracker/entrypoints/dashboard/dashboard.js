@@ -1,5 +1,3 @@
-import { SHARE_DATABASE_URL } from '@/utils/share-config.js';
-
 import {
   CHATBOTS,
   NAMES,
@@ -19,7 +17,9 @@ import {
   bytesToTokens,
   tokensOf,
   ensureShape,
+  trafficBytes,
 } from '@/utils/stats-lib.js';
+import { submissionBody, databaseUrl } from '@/utils/share.js';
 
 const api = browser;
 
@@ -34,8 +34,10 @@ const state = {
 };
 
 function fmtMetric(metric, value) {
-  if (metric === "bytes") return fmtBytes(value);
+  if (metric === "bytes" || metric === "sent" || metric === "received") return fmtBytes(value);
   if (metric === "energy") return fmtWh(value);
+  if (metric === "water") return fmtWater(value);
+  if (metric === "co2") return fmtCo2(value);
   if (metric === "tokens") return fmtTokens(value);
   return Math.round(value).toLocaleString();
 }
@@ -60,14 +62,24 @@ function visibleBots() {
 }
 
 function showOther() {
-  return !state.isolate && !state.hidden.other && (state.metric === "bytes" || state.metric === "requests");
+  return (
+    !state.isolate &&
+    !state.hidden.other &&
+    (state.metric === "bytes" ||
+      state.metric === "sent" ||
+      state.metric === "received" ||
+      state.metric === "requests")
+  );
 }
 
 function colTotal(period) {
   let n = 0;
   for (const bot of visibleBots()) n += periodMetric(period, bot, state.metric, state.scenario);
   if (showOther()) {
-    n += state.metric === "requests" ? period.nonAi.requests : period.nonAi.bytes;
+    if (state.metric === "requests") n += period.nonAi.requests || 0;
+    else if (state.metric === "sent") n += period.nonAi.bytes || 0;
+    else if (state.metric === "received") n += period.nonAi.bytesIn || 0;
+    else n += trafficBytes(period.nonAi);
   }
   return n;
 }
@@ -116,7 +128,10 @@ function renderChart() {
       parts.push({ bot, v, color: COLORS[bot] });
     }
     if (showOther()) {
-      const v = state.metric === "requests" ? item.period.nonAi.requests : item.period.nonAi.bytes;
+      let v = trafficBytes(item.period.nonAi);
+      if (state.metric === "requests") v = item.period.nonAi.requests || 0;
+      else if (state.metric === "sent") v = item.period.nonAi.bytes || 0;
+      else if (state.metric === "received") v = item.period.nonAi.bytesIn || 0;
       parts.push({ bot: "other", v, color: COLORS.other });
     }
     for (const part of parts) {
@@ -147,7 +162,7 @@ function renderChart() {
   if (!hasAny(series)) {
     empty.hidden = false;
     empty.textContent =
-      state.metric === "prompts" || state.metric === "energy" || state.metric === "tokens"
+      state.metric === "prompts" || state.metric === "energy" || state.metric === "water" || state.metric === "co2" || state.metric === "tokens"
         ? "No prompts detected yet. Ask ChatGPT, Gemini, or Claude something, then refresh. Hourly history starts after this update."
         : "No traffic in this range yet. Browse as usual; bars fill in as requests are counted.";
   } else {
@@ -170,7 +185,14 @@ function renderLegend() {
     btn.setAttribute("aria-pressed", pressed ? "true" : "false");
     btn.innerHTML = `<i class="swatch" style="background:${item.color}"></i>${item.name}`;
     btn.addEventListener("click", () => {
-      if (item.id === "other" && state.metric !== "bytes" && state.metric !== "requests") return;
+      if (
+        item.id === "other" &&
+        state.metric !== "bytes" &&
+        state.metric !== "sent" &&
+        state.metric !== "received" &&
+        state.metric !== "requests"
+      )
+        return;
       state.hidden[item.id] = !state.hidden[item.id];
       if (item.id !== "other") state.isolate = null;
       render(state.stats);
@@ -182,24 +204,25 @@ function renderLegend() {
 function renderBots(stats, total, ai) {
   const bots = document.getElementById("bots");
   bots.replaceChildren();
-  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => b.bytes));
+  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => trafficBytes(b)));
+  const aiTraffic = trafficBytes(ai);
   const impact = impactFor(stats, state.scenario);
   for (const [key, bucket] of Object.entries(stats.ai)) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "card bot";
     card.setAttribute("aria-pressed", state.isolate === key ? "true" : "false");
-    const ofAi = ai.bytes ? ((bucket.bytes / ai.bytes) * 100).toFixed(1) : "0.0";
+    const ofAi = aiTraffic ? ((trafficBytes(bucket) / aiTraffic) * 100).toFixed(1) : "0.0";
     card.innerHTML = `
       <div class="bot-name"><span class="dot" style="background:${COLORS[key]}"></span>${NAMES[key] || key}</div>
-      <div class="bot-bytes">${fmtBytes(bucket.bytes)}</div>
+      <div class="bot-bytes">${fmtBytes(trafficBytes(bucket))}</div>
       <div class="l" style="color:var(--muted);font-size:12px">
-        ${bucket.requests.toLocaleString()} requests · ${(bucket.prompts || 0).toLocaleString()} prompts · ${fmtTokens(tokensOf(bucket).in + tokensOf(bucket).out)} · ${ofAi}% of AI traffic
+        ${fmtBytes(bucket.bytes)} sent · ${fmtBytes(bucket.bytesIn)} received · ${bucket.requests.toLocaleString()} requests · ${(bucket.prompts || 0).toLocaleString()} prompts · ${ofAi}% of AI traffic
       </div>
       <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
         ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
       </div>
-      <div class="hbar"><div style="width:${(bucket.bytes / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
+      <div class="hbar"><div style="width:${(trafficBytes(bucket) / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
     `;
     card.addEventListener("click", () => {
       state.isolate = state.isolate === key ? null : key;
@@ -291,9 +314,9 @@ function renderMix(stats, ai, total) {
     ...Object.keys(CHATBOTS).map((bot) => ({
       name: NAMES[bot],
       color: COLORS[bot],
-      v: stats.ai[bot].bytes,
+      v: trafficBytes(stats.ai[bot]),
     })),
-    { name: "Other sites", color: COLORS.other, v: stats.nonAi.bytes },
+    { name: "Other sites", color: COLORS.other, v: trafficBytes(stats.nonAi) },
   ];
   for (const p of parts) {
     const span = document.createElement("span");
@@ -313,8 +336,8 @@ function renderTokens(stats) {
   const total = inn + out;
   document.getElementById("tokenHeadline").textContent = total ? fmtTokens(total) : "–";
   document.getElementById("tokenSub").textContent = total
-    ? `${fmtTokens(inn)} estimated in prompts · ${fmtTokens(out)} estimated in replies (often missing when streamed)`
-    : "Send a chatbot message after reloading the extension. We estimate tokens from prompt body size, not from a tokenizer.";
+    ? `${fmtTokens(inn)} estimated in prompts · ${fmtTokens(out)} estimated in replies`
+    : "Reload the chatbot tab, then send a message. Tokens are estimated from the message text, about 4 characters each.";
 
   const split = document.getElementById("tokenSplit");
   split.replaceChildren();
@@ -355,8 +378,8 @@ function renderTable(stats) {
   const dayRows = document.getElementById("dayRows");
   dayRows.replaceChildren();
   const withData = days.filter((d) => {
-    const aiB = sumAi(d.period.ai).bytes;
-    return aiB + d.period.nonAi.bytes > 0;
+    const aiB = trafficBytes(sumAi(d.period.ai));
+    return aiB + trafficBytes(d.period.nonAi) > 0;
   }).reverse();
   if (!withData.length) {
     const tr = document.createElement("tr");
@@ -366,14 +389,14 @@ function renderTable(stats) {
   }
   for (const item of withData) {
     const ai = sumAi(item.period.ai);
-    const other = item.period.nonAi.bytes;
-    const tot = ai.bytes + other;
+    const other = trafficBytes(item.period.nonAi);
+    const tot = trafficBytes(ai) + other;
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${item.key}</td>
-      <td class="num">${fmtBytes(item.period.ai.chatgpt.bytes)}</td>
-      <td class="num">${fmtBytes(item.period.ai.gemini.bytes)}</td>
-      <td class="num">${fmtBytes(item.period.ai.claude.bytes)}</td>
+        <td>${item.key}</td>
+        <td class="num">${fmtBytes(trafficBytes(item.period.ai.chatgpt))}</td>
+        <td class="num">${fmtBytes(trafficBytes(item.period.ai.gemini))}</td>
+        <td class="num">${fmtBytes(trafficBytes(item.period.ai.claude))}</td>
       <td class="num">${ai.prompts.toLocaleString()}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes))}</td>
       <td class="num">${fmtBytes(other)}</td>
@@ -388,12 +411,14 @@ function render(stats) {
   state.stats = stats;
   const ai = sumAi(stats.ai);
   const non = stats.nonAi;
-  const total = ai.bytes + non.bytes;
-  const share = total ? (ai.bytes / total) * 100 : 0;
+  const total = trafficBytes(ai) + trafficBytes(non);
+  const share = total ? (trafficBytes(ai) / total) * 100 : 0;
 
   document.getElementById("share").textContent = total ? share.toFixed(1) + "%" : "–";
   document.getElementById("aiBytes").textContent = fmtBytes(ai.bytes);
+  document.getElementById("aiBytesIn").textContent = fmtBytes(ai.bytesIn);
   document.getElementById("otherBytes").textContent = fmtBytes(non.bytes);
+  document.getElementById("otherBytesIn").textContent = fmtBytes(non.bytesIn);
   document.getElementById("prompts").textContent = ai.prompts.toLocaleString();
   document.getElementById("tokTotal").textContent = fmtTokens(
     bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes)
@@ -419,48 +444,30 @@ function wireSeg(id, attr, key) {
     for (const b of event.currentTarget.querySelectorAll("button")) {
       b.setAttribute("aria-pressed", b === btn ? "true" : "false");
     }
-    if (key === "metric" && state.metric !== "bytes" && state.metric !== "requests") {
+    if (
+      key === "metric" &&
+      state.metric !== "bytes" &&
+      state.metric !== "sent" &&
+      state.metric !== "received" &&
+      state.metric !== "requests"
+    ) {
       state.hidden.other = true;
     }
     render(state.stats);
   });
 }
 
-function databaseUrl() {
-  const raw = typeof SHARE_DATABASE_URL === "string" ? SHARE_DATABASE_URL.trim() : "";
-  if (!raw) return null;
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  const host = url.hostname;
-  const allowed = host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app");
-  if (url.protocol !== "https:" || !allowed) return null;
-  return raw.replace(/\/+$/, "");
-}
-
-function submissionBody(stats, installId) {
-  const s = ensureShape(stats);
-  return {
-    sentAt: Date.now(),
-    version: api.runtime.getManifest().version,
-    installId,
-    stats: {
-      since: s.since,
-      ai: s.ai,
-      nonAi: { bytes: s.nonAi.bytes, requests: s.nonAi.requests },
-      days: s.days,
-      hours: s.hours,
-    },
-  };
-}
-
 function renderSharePreview(stats) {
   const el = document.getElementById("sharePreview");
   if (!el || !stats) return;
-  el.textContent = JSON.stringify(submissionBody(stats, "assigned-when-you-send"), null, 2);
+  el.textContent = JSON.stringify(
+    submissionBody(stats, "assigned-when-you-send", {
+      version: api.runtime.getManifest().version,
+      reason: "manual",
+    }),
+    null,
+    2
+  );
 }
 
 function setShareStatus(text, kind) {
@@ -469,36 +476,55 @@ function setShareStatus(text, kind) {
   el.className = "share-status" + (kind ? " " + kind : "");
 }
 
-async function ensureInstallId() {
-  const stored = await api.storage.local.get("installId");
-  if (stored.installId) return stored.installId;
-  const installId = crypto.randomUUID();
-  await api.storage.local.set({ installId });
-  return installId;
+function applyShareStatus(status) {
+  const stop = document.getElementById("stopShare");
+  const send = document.getElementById("shareStats");
+  if (!status) return;
+  stop.hidden = !status.autoShare;
+  send.textContent = status.autoShare ? "Send now" : "Send my stats";
+  if (status.autoShare && status.lastShareAt) {
+    setShareStatus(
+      "Daily sharing is on. Last sent " + new Date(status.lastShareAt).toLocaleString() + ".",
+      "ok"
+    );
+  }
+}
+
+async function refreshShareStatus() {
+  try {
+    applyShareStatus(await api.runtime.sendMessage({ type: "shareStatus" }));
+  } catch {}
 }
 
 async function refresh() {
   if (state.hovering) return;
   const stats = await api.runtime.sendMessage({ type: "get" });
   if (stats) render(stats);
+  await refreshShareStatus();
 }
 
 document.getElementById("shareStats").addEventListener("click", async () => {
-  const base = databaseUrl();
-  if (!base) {
+  if (!databaseUrl()) {
     setShareStatus("Sharing is not configured. Add the database URL to share-config.js.", "err");
     return;
   }
-  // Firefox-only. Chrome also exposes `browser` in some versions, but not getBrowserInfo.
+  // Ask Firefox during the click, before any await, so the browser still
+  // counts this as the user's action and shows its consent prompt.
   const isFirefox = typeof browser !== "undefined" && typeof browser.runtime?.getBrowserInfo === "function";
-  if (isFirefox) {
+  const firefoxConsent = isFirefox ? browser.permissions.request({ data_collection: ["browsingActivity"] }) : null;
+  const firefoxPerms = isFirefox ? browser.permissions.getAll() : null;
+  if (firefoxConsent) {
     let granted = false;
+    let managed = false;
     try {
-      granted = await browser.permissions.request({ data_collection: ["browsingActivity"] });
+      const [answer, current] = await Promise.all([firefoxConsent, firefoxPerms]);
+      granted = answer;
+      managed = Boolean(current && Object.prototype.hasOwnProperty.call(current, "data_collection"));
     } catch {
       granted = false;
+      managed = false;
     }
-    if (!granted) {
+    if (managed && !granted) {
       setShareStatus("Firefox needs permission to transmit optional browsing totals before this can send.", "err");
       return;
     }
@@ -509,7 +535,8 @@ document.getElementById("shareStats").addEventListener("click", async () => {
   }
   const ok = confirm(
     "Send anonymous aggregate totals to the study database?\n\n" +
-      "This includes byte, request, prompt, and token estimates, plus a random install id. " +
+      "This includes sent and received bytes, requests, prompts, and token estimates, plus a random install id. " +
+      "After this first send, the extension will upload once a day automatically until you press Stop daily sharing. " +
       "It does not include page URLs or message text."
   );
   if (!ok) return;
@@ -518,24 +545,24 @@ document.getElementById("shareStats").addEventListener("click", async () => {
   button.disabled = true;
   setShareStatus("Sending…");
   try {
-    const installId = await ensureInstallId();
-    const body = submissionBody(state.stats, installId);
-    const response = await fetch(base + "/submissions.json", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const detail = result && result.error ? result.error : response.status;
-      throw new Error(String(detail));
-    }
-    setShareStatus("Sent. Record id " + (result.name || "saved") + ".", "ok");
+    const result = await api.runtime.sendMessage({ type: "share" });
+    if (!result || !result.ok) throw new Error((result && result.error) || "unknown error");
+    applyShareStatus(result);
+    setShareStatus(
+      "Sent. Daily sharing is on. Record id " + (result.name || "saved") + ".",
+      "ok"
+    );
   } catch (error) {
     setShareStatus("Could not send: " + error.message + ". Check the database rules.", "err");
   } finally {
     button.disabled = false;
   }
+});
+
+document.getElementById("stopShare").addEventListener("click", async () => {
+  if (!confirm("Stop automatic daily uploads? You can send again later from this page.")) return;
+  applyShareStatus(await api.runtime.sendMessage({ type: "stopShare" }));
+  setShareStatus("Daily sharing is off. Totals stay on this device.", "ok");
 });
 
 document.getElementById("refresh").addEventListener("click", refresh);

@@ -13,11 +13,12 @@ const COLORS = {
   ai: "#c4552d",
 };
 
-// POST/PUT path fragments that usually mean a model completion, not page assets.
+// URL fragments still used when a response body has to be read without the
+// request text. Prompt counting itself uses the path checks below.
 const INFERENCE_HINTS = {
-  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation"],
+  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation", "/backend-anon/conversation", "/backend-alt/conversation"],
   gemini: ["streamgenerate", "generatecontent", "bardfrontendservice"],
-  claude: ["/completion", "append_message", "/v1/messages", "chat_conversations"],
+  claude: ["/completion", "append_message", "/v1/messages", "retry_completion"],
 };
 
 const DAY_KEEP = 30;
@@ -63,7 +64,7 @@ const IMPACT_SCENARIOS = {
 };
 
 function emptyBot() {
-  return { bytes: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+  return { bytes: 0, bytesIn: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
 }
 
 function emptyAi() {
@@ -73,7 +74,7 @@ function emptyAi() {
 }
 
 function emptyPeriod() {
-  return { ai: emptyAi(), nonAi: { bytes: 0, requests: 0 } };
+  return { ai: emptyAi(), nonAi: { bytes: 0, bytesIn: 0, requests: 0 } };
 }
 
 function emptyStats() {
@@ -82,6 +83,7 @@ function emptyStats() {
 
 function ensureBot(bucket) {
   bucket.bytes = bucket.bytes || 0;
+  bucket.bytesIn = bucket.bytesIn || 0;
   bucket.requests = bucket.requests || 0;
   bucket.prompts = bucket.prompts || 0;
   bucket.promptInBytes = bucket.promptInBytes || 0;
@@ -95,8 +97,9 @@ function ensureShape(stats) {
   for (const name of Object.keys(CHATBOTS)) {
     stats.ai[name] = ensureBot(stats.ai[name] || {});
   }
-  if (!stats.nonAi) stats.nonAi = { bytes: 0, requests: 0 };
+  if (!stats.nonAi) stats.nonAi = { bytes: 0, bytesIn: 0, requests: 0 };
   stats.nonAi.bytes = stats.nonAi.bytes || 0;
+  stats.nonAi.bytesIn = stats.nonAi.bytesIn || 0;
   stats.nonAi.requests = stats.nonAi.requests || 0;
   if (!stats.days) stats.days = {};
   if (!stats.hours) stats.hours = {};
@@ -116,12 +119,52 @@ function hourKey(d = new Date()) {
   return `${dayKey(d)}T${pad2(d.getHours())}`;
 }
 
-function looksLikePrompt(bot, url, method) {
+function matchesInference(bot, url) {
   if (!bot) return false;
-  const m = (method || "GET").toUpperCase();
-  if (m !== "POST" && m !== "PUT") return false;
   const u = String(url || "").toLowerCase();
   return (INFERENCE_HINTS[bot] || []).some((hint) => u.includes(hint));
+}
+
+function requestPath(url) {
+  try {
+    const parsed = new URL(url, "https://localhost");
+    return { path: parsed.pathname.toLowerCase(), search: parsed.search.toLowerCase() };
+  } catch {
+    return { path: String(url || "").toLowerCase(), search: "" };
+  }
+}
+
+// ChatGPT posts a draft to /conversation/prepare while the user is still
+// typing, and /conversation/init when a chat opens. Neither one is a send.
+function isPromptSideChannel(url) {
+  const { path } = requestPath(url);
+  return /\/(prepare|init|chat-requirements)\/?$/.test(path);
+}
+
+function looksLikePrompt(bot, url, method) {
+  const m = (method || "GET").toUpperCase();
+  if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
+  const { path, search } = requestPath(url);
+  if (bot === "chatgpt") {
+    return /^\/backend-(?:api|alt|anon)\/(?:f\/)?conversation\/?$/.test(path);
+  }
+  if (bot === "claude") {
+    return /\/(?:retry_)?completion\/?$/.test(path) || path.includes("append_message") || path.includes("/v1/messages");
+  }
+  if (bot === "gemini") {
+    const haystack = path + search;
+    return haystack.includes("streamgenerate") || haystack.includes("generatecontent") || haystack.includes("bardfrontendservice");
+  }
+  return false;
+}
+
+// A known send URL counts even when the body cannot be read. A recognized
+// message body also counts, so a chatbot can move to a new URL and still
+// register. Side requests are excluded in either case.
+function countsAsPrompt(bot, url, method, bodyRecognized) {
+  const m = (method || "GET").toUpperCase();
+  if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
+  return looksLikePrompt(bot, url, method) || !!bodyRecognized;
 }
 
 function addToBucket(bucket, bot, bytes, isPrompt) {
@@ -136,6 +179,17 @@ function addPromptIO(bucket, bot, inBytes, outBytes) {
   if (!target) return;
   target.promptInBytes = (target.promptInBytes || 0) + (inBytes || 0);
   target.promptOutBytes = (target.promptOutBytes || 0) + (outBytes || 0);
+}
+
+function addPrompt(bucket, bot) {
+  const target = bucket.ai[bot];
+  if (!target) return;
+  target.prompts = (target.prompts || 0) + 1;
+}
+
+function addReceived(bucket, bot, bytes) {
+  const target = bot ? bucket.ai[bot] : bucket.nonAi;
+  target.bytesIn = (target.bytesIn || 0) + bytes;
 }
 
 function pruneMap(map, keep) {
@@ -168,10 +222,38 @@ function recordPromptIO(stats, bot, inBytes, outBytes) {
   withPeriods(stats, (bucket) => addPromptIO(bucket, bot, inBytes, outBytes));
 }
 
+function recordPrompt(stats, bot) {
+  if (!bot) return;
+  withPeriods(stats, (bucket) => addPrompt(bucket, bot));
+}
+
+function recordReceived(stats, bot, bytes) {
+  if (!bytes) return;
+  withPeriods(stats, (bucket) => addReceived(bucket, bot, bytes));
+}
+
+// Extra body bytes the page measured (streamed responses, WebSocket frames).
+// Does not increment the request or prompt counters.
+function addByteTotals(stats, bot, sent, received) {
+  sent = sent || 0;
+  received = received || 0;
+  if (!sent && !received) return;
+  withPeriods(stats, (bucket) => {
+    const target = bot ? bucket.ai[bot] : bucket.nonAi;
+    if (sent) target.bytes += sent;
+    if (received) target.bytesIn = (target.bytesIn || 0) + received;
+  });
+}
+
+function trafficBytes(bucket) {
+  return (bucket.bytes || 0) + (bucket.bytesIn || 0);
+}
+
 function sumAi(ai) {
-  const out = { bytes: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+  const out = { bytes: 0, bytesIn: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
   for (const b of Object.values(ai || {})) {
     out.bytes += b.bytes || 0;
+    out.bytesIn += b.bytesIn || 0;
     out.requests += b.requests || 0;
     out.prompts += b.prompts || 0;
     out.promptInBytes += b.promptInBytes || 0;
@@ -181,6 +263,7 @@ function sumAi(ai) {
 }
 
 // OpenAI-style English rule of thumb: ~4 characters ≈ 1 token.
+// applying this rule to all chatbots, but could be just subject to change in the future
 function bytesToTokens(n) {
   return Math.max(0, Math.round((n || 0) / 4));
 }
@@ -299,11 +382,16 @@ function periodMetric(period, bot, metric, scenarioId) {
   if (metric === "requests") return b.requests || 0;
   if (metric === "prompts") return b.prompts || 0;
   if (metric === "tokens") return tokensOf(b).in + tokensOf(b).out;
-  if (metric === "energy") {
+  if (metric === "sent") return b.bytes || 0;
+  if (metric === "received") return b.bytesIn || 0;
+  if (metric === "energy" || metric === "water" || metric === "co2") {
     const f = (IMPACT_SCENARIOS[scenarioId] || IMPACT_SCENARIOS.typical).perPrompt[bot];
-    return (b.prompts || 0) * f.wh;
+    const prompts = b.prompts || 0;
+    if (metric === "water") return prompts * f.waterMl;
+    if (metric === "co2") return prompts * f.co2g;
+    return prompts * f.wh;
   }
-  return b.bytes || 0;
+  return trafficBytes(b);
 }
 
 export {
@@ -315,7 +403,13 @@ export {
   ensureShape,
   record,
   recordPromptIO,
+  recordPrompt,
+  recordReceived,
+  addByteTotals,
+  trafficBytes,
   looksLikePrompt,
+  countsAsPrompt,
+  matchesInference,
   sumAi,
   bytesToTokens,
   tokensOf,

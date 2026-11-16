@@ -32,12 +32,14 @@
     <div class="hero">
       <section class="card">
         <div class="share" id="share">–</div>
-        <div class="share-label">of the bytes your browser sent went to AI chatbot pages</div>
+        <div class="share-label">of your web traffic (sent + received) went to AI chatbot pages</div>
         <div class="mix" id="mix"></div>
         <div class="mix-legend" id="mixLegend"></div>
         <div class="kpis">
           <div class="kpi"><div class="n" id="aiBytes">–</div><div class="l">Sent to AI chatbots</div></div>
+          <div class="kpi"><div class="n" id="aiBytesIn">–</div><div class="l">Received from AI chatbots</div></div>
           <div class="kpi"><div class="n" id="otherBytes">–</div><div class="l">Sent to other websites</div></div>
+          <div class="kpi"><div class="n" id="otherBytesIn">–</div><div class="l">Received from other websites</div></div>
           <div class="kpi"><div class="n" id="prompts">–</div><div class="l">Detected prompts</div></div>
           <div class="kpi"><div class="n" id="tokTotal">–</div><div class="l">Estimated tokens</div></div>
         </div>
@@ -66,7 +68,7 @@
     <div class="impact-grid" id="impactGrid"></div>
     <div class="eq" id="eq"></div>
 
-    <h2>Estimated token usage <span class="hint">~4 characters per token, from prompt bodies</span></h2>
+    <h2>Estimated token usage <span class="hint">~4 characters per token, from the message text</span></h2>
     <section class="card" id="tokenCard">
       <img class="art" src="images/icon-tokens.jpg" alt="">
       <div class="bot-bytes" id="tokenHeadline">–</div>
@@ -77,6 +79,14 @@
     </section>
     <details class="note">
       <summary>How these numbers are estimated — and why bytes are not enough</summary>
+      <p>
+        Traffic share includes bytes the browser <strong>sends and receives</strong>. Sent size is
+        the request body plus an HTTP/1.1-style header estimate. Received size is the response
+        headers plus <code>Content-Length</code> when the server sends it. On ChatGPT, Gemini, and
+        Claude, a page script also measures response bodies that omit <code>Content-Length</code>
+        — including streamed replies — and WebSocket payloads the page opens. Reload the chatbot
+        tab after updating the extension so that script starts with the page.
+      </p>
       <p>
         Almost all of a chatbot’s energy, water, and carbon happens in the data center during model
         inference, not in moving your packets. Request size is a poor proxy: a 2&nbsp;KB completion
@@ -102,15 +112,16 @@
         disclosure (45&nbsp;mL, 1.14&nbsp;g&nbsp;CO₂e).
       </p>
       <p>
-        <strong>Tokens</strong> are not reported by the chatbots. We estimate them as prompt
-        request-body bytes ÷ 4 (a common English tokenizer rule of thumb). That includes JSON
-        wrappers, so input tokens are a ceiling. Output tokens use <code>Content-Length</code>
-        when the reply is not streamed; streaming responses often have no length, so output
-        will look low.
+        <strong>Tokens</strong> are not reported by the chatbots. For a recognized prompt, input
+        tokens are the extracted message text ÷ 4, and output tokens are the extracted reply text
+        ÷ 4 (about 4 English characters per token). Stream framing and JSON keys are counted as
+        traffic bytes, not as tokens. If a reply’s format is not recognized, its bytes still count
+        and its token estimate stays empty rather than treating the whole stream as words.
       </p>
       <p>
-        These are order-of-magnitude estimates. They omit training, image generation, voice, and
-        WebSocket-only completions (which this extension cannot see). Page loads create many
+        These are order-of-magnitude estimates. They omit training, image generation, and voice
+        audio. Requests made from a page worker are not visible to the page script; those still
+        use <code>Content-Length</code> when the server sends it. Page loads create many
         non-prompt requests; those count toward traffic share, not toward this footprint.
       </p>
     </details>
@@ -124,11 +135,15 @@
           <button type="button" data-range="days30">30 days</button>
         </div>
         <div class="seg" id="metricSeg">
-          <button type="button" data-metric="bytes" aria-pressed="true">Bytes sent</button>
+          <button type="button" data-metric="bytes" aria-pressed="true">All bytes</button>
+          <button type="button" data-metric="sent">Sent</button>
+          <button type="button" data-metric="received">Received</button>
           <button type="button" data-metric="requests">Requests</button>
           <button type="button" data-metric="prompts">Prompts</button>
           <button type="button" data-metric="tokens">Tokens</button>
           <button type="button" data-metric="energy">Electricity</button>
+          <button type="button" data-metric="water">Water</button>
+          <button type="button" data-metric="co2">CO₂</button>
         </div>
       </div>
       <div class="legend" id="legend"></div>
@@ -157,12 +172,14 @@
     <section class="card share-box">
       <h2 style="margin-top:0">Share anonymous totals</h2>
       <p class="sub" style="margin-top:0">
-        Sends one JSON record of aggregate counts (bytes, requests, prompts, token estimates,
-        and hourly/daily totals) plus a random install id. No page URLs, prompt text, or account
-        info. You can read the exact payload before sending.
+        Sends one JSON record of aggregate counts (bytes sent and received, requests, prompts,
+        token estimates, and hourly/daily totals) plus a random install id. After the first
+        successful send, the extension uploads once a day automatically until you stop.
+        No page URLs, prompt text, or account info.
       </p>
       <div class="actions">
         <button type="button" id="shareStats">Send my stats</button>
+        <button type="button" id="stopShare" hidden>Stop daily sharing</button>
       </div>
       <p class="share-status" id="shareStatus" role="status"></p>
       <details>
@@ -171,8 +188,9 @@
       </details>
     </section>
     <p class="foot">
-      Bytes sent only (body plus an HTTP/1.1-style header estimate). Traffic is credited to the
-      top-level page. Totals stay on this device unless you press Send my stats.
+      Bytes sent and received (body plus an HTTP/1.1-style header estimate). Streamed chatbot
+      replies are measured as the page reads them. Traffic is credited to the top-level page.
+      Totals stay on this device unless you share. Reload the chatbot tab after an extension update.
     </p>
   </div>
   <script type="module" src="./dashboard.js"></script>

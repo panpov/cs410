@@ -3,6 +3,7 @@ import {
   ensureShape,
   sumAi,
   NAMES,
+  trafficBytes,
 } from '@/utils/stats-lib.js';
 
 const api = browser;
@@ -10,7 +11,11 @@ const api = browser;
 function row(label, bucket, cls = "") {
   const tr = document.createElement("tr");
   if (cls) tr.className = cls;
-  const cells = [label, fmtBytes(bucket.bytes), bucket.requests.toLocaleString() + " req"];
+  const cells = [
+    label,
+    fmtBytes(trafficBytes(bucket)),
+    fmtBytes(bucket.bytes || 0) + "↑ / " + fmtBytes(bucket.bytesIn || 0) + "↓",
+  ];
   cells.forEach((text, i) => {
     const td = document.createElement("td");
     td.textContent = text;
@@ -24,14 +29,14 @@ function render(stats) {
   stats = ensureShape(stats);
   const ai = sumAi(stats.ai);
   const non = stats.nonAi;
-  const total = ai.bytes + non.bytes;
+  const total = trafficBytes(ai) + trafficBytes(non);
 
-  const share = total ? (ai.bytes / total) * 100 : 0;
+  const share = total ? (trafficBytes(ai) / total) * 100 : 0;
   document.getElementById("share").textContent = total ? share.toFixed(2) + "%" : "–";
   document.getElementById("meter").style.width = share + "%";
 
-  document.getElementById("ratio").textContent = non.bytes
-    ? `AI ÷ non-AI ratio: ${(ai.bytes / non.bytes).toFixed(4)} (${((ai.bytes / non.bytes) * 100).toFixed(2)}%)`
+  document.getElementById("ratio").textContent = trafficBytes(non)
+    ? `AI ÷ non-AI ratio: ${(trafficBytes(ai) / trafficBytes(non)).toFixed(4)} (${((trafficBytes(ai) / trafficBytes(non)) * 100).toFixed(2)}%)`
     : "";
 
   const rows = document.getElementById("rows");
@@ -41,7 +46,7 @@ function render(stats) {
   rows.appendChild(row("Other websites", non, "total"));
 
   document.getElementById("since").textContent =
-    "Counting since " + new Date(stats.since).toLocaleString() + ". Bytes sent only; header sizes are estimates.";
+    "Counting since " + new Date(stats.since).toLocaleString() + ". Sent ↑ and received ↓; header sizes are estimates.";
 }
 
 async function refresh() {

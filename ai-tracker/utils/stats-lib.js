@@ -13,11 +13,12 @@ const COLORS = {
   ai: "#c4552d",
 };
 
-// POST/PUT path fragments that usually mean a model completion, not page assets.
+// URL fragments still used when a response body has to be read without the
+// request text. Prompt counting itself uses the path checks below.
 const INFERENCE_HINTS = {
-  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation", "/backend-anon/conversation"],
+  chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation", "/backend-anon/conversation", "/backend-alt/conversation"],
   gemini: ["streamgenerate", "generatecontent", "bardfrontendservice"],
-  claude: ["/completion", "append_message", "/v1/messages", "chat_conversations"],
+  claude: ["/completion", "append_message", "/v1/messages", "retry_completion"],
 };
 
 const DAY_KEEP = 30;
@@ -124,10 +125,46 @@ function matchesInference(bot, url) {
   return (INFERENCE_HINTS[bot] || []).some((hint) => u.includes(hint));
 }
 
+function requestPath(url) {
+  try {
+    const parsed = new URL(url, "https://localhost");
+    return { path: parsed.pathname.toLowerCase(), search: parsed.search.toLowerCase() };
+  } catch {
+    return { path: String(url || "").toLowerCase(), search: "" };
+  }
+}
+
+// ChatGPT posts a draft to /conversation/prepare while the user is still
+// typing, and /conversation/init when a chat opens. Neither one is a send.
+function isPromptSideChannel(url) {
+  const { path } = requestPath(url);
+  return /\/(prepare|init|chat-requirements)\/?$/.test(path);
+}
+
 function looksLikePrompt(bot, url, method) {
   const m = (method || "GET").toUpperCase();
-  if (m !== "POST" && m !== "PUT") return false;
-  return matchesInference(bot, url);
+  if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
+  const { path, search } = requestPath(url);
+  if (bot === "chatgpt") {
+    return /^\/backend-(?:api|alt|anon)\/(?:f\/)?conversation\/?$/.test(path);
+  }
+  if (bot === "claude") {
+    return /\/(?:retry_)?completion\/?$/.test(path) || path.includes("append_message") || path.includes("/v1/messages");
+  }
+  if (bot === "gemini") {
+    const haystack = path + search;
+    return haystack.includes("streamgenerate") || haystack.includes("generatecontent") || haystack.includes("bardfrontendservice");
+  }
+  return false;
+}
+
+// A known send URL counts even when the body cannot be read. A recognized
+// message body also counts, so a chatbot can move to a new URL and still
+// register. Side requests are excluded in either case.
+function countsAsPrompt(bot, url, method, bodyRecognized) {
+  const m = (method || "GET").toUpperCase();
+  if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
+  return looksLikePrompt(bot, url, method) || !!bodyRecognized;
 }
 
 function addToBucket(bucket, bot, bytes, isPrompt) {
@@ -356,6 +393,7 @@ export {
   addByteTotals,
   trafficBytes,
   looksLikePrompt,
+  countsAsPrompt,
   matchesInference,
   sumAi,
   bytesToTokens,

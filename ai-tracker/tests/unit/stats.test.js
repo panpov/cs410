@@ -9,6 +9,7 @@ import {
   recordPromptIO,
   addByteTotals,
   looksLikePrompt,
+  countsAsPrompt,
   bytesToTokens,
   sumAi,
 } from "../../utils/stats-lib.js";
@@ -47,10 +48,19 @@ test("other websites are the traffic with no chatbot", () => {
 
 test("only completion calls count as prompts", () => {
   assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/conversation", "POST"), true);
+  assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/f/conversation", "POST"), true);
+  assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-alt/f/conversation", "POST"), true);
+  assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-anon/f/conversation", "POST"), true);
+  assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/f/conversation/prepare", "POST"), false);
+  assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/conversation/init", "POST"), false);
   assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/conversation", "GET"), false);
   assert.equal(looksLikePrompt("gemini", "https://gemini.google.com/path?op=StreamGenerate", "POST"), true);
+  assert.equal(looksLikePrompt("gemini", "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=abc", "POST"), false);
+  assert.equal(countsAsPrompt("gemini", "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=abc", "POST", true), true);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/new", "POST"), false);
+  assert.equal(looksLikePrompt("claude", "https://claude.ai/api/organizations/o/chat_conversations", "POST"), false);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/api/chat_conversations/1/completion", "POST"), true);
+  assert.equal(looksLikePrompt("claude", "https://claude.ai/api/organizations/o/chat_conversations/1/retry_completion", "POST"), true);
   assert.equal(looksLikePrompt(null, "https://chatgpt.com/backend-api/conversation", "POST"), false);
 });
 

@@ -1,7 +1,7 @@
 // Runs in the page's own JavaScript world so it can see fetch, XHR, and
 // WebSocket bodies. webRequest never receives those streamed bodies on
 // Chrome or Safari. Only byte counts leave this script — not URLs or text.
-import { CHATBOTS, looksLikePrompt, matchesInference } from "@/utils/stats-lib.js";
+import { CHATBOTS, looksLikePrompt, countsAsPrompt, matchesInference } from "@/utils/stats-lib.js";
 import { extractPromptInput, extractReply, utf8Length } from "@/utils/reply-text.js";
 
 const MATCHES = [
@@ -85,8 +85,8 @@ export default defineContentScript({
     }
 
     function promptInputBytes(bodyText, url, method) {
-      if (!looksLikePrompt(bot, url, method)) return 0;
       const extracted = extractPromptInput(bodyText);
+      if (!countsAsPrompt(bot, url, method, extracted.recognized)) return 0;
       if (extracted.recognized) return extracted.bytes;
       return bodyText ? utf8Length(bodyText) : 0;
     }
@@ -182,7 +182,7 @@ export default defineContentScript({
         /* opaque headers */
       }
       const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
-      const isPrompt = looksLikePrompt(bot, url, method);
+      const isPrompt = countsAsPrompt(bot, url, method, extractPromptInput(preview.text).recognized);
       // Files that already declared a size are counted from Content-Length.
       // Read the body when the size is missing, or when this is a prompt and
       // we still need the text for a token estimate.
@@ -249,6 +249,7 @@ export default defineContentScript({
     XMLHttpRequest.prototype.send = function (body) {
       const meta = this.__aiMeter || { method: "GET", url: "" };
       describeBody(body instanceof ReadableStream ? null : body).then((preview) => {
+        meta.bodyText = preview.text;
         const promptIn = promptInputBytes(preview.text, meta.url, meta.method);
         if (promptIn) {
           report({
@@ -303,7 +304,7 @@ export default defineContentScript({
         /* CORS can hide headers */
       }
       const hasContentLength = Number.isFinite(headerLen) && headerLen > 0;
-      const isPrompt = looksLikePrompt(bot, meta.url, meta.method);
+      const isPrompt = countsAsPrompt(bot, meta.url, meta.method, extractPromptInput(meta.bodyText || "").recognized);
       if (hasContentLength && !isPrompt) return;
       const type = xhr.responseType || "";
 

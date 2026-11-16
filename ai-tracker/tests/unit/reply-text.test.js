@@ -55,6 +55,14 @@ test("prompt input counts message text, not the JSON wrapper", () => {
   assert.ok(extracted.bytes < Buffer.byteLength(body));
 });
 
+test("Gemini's form body counts the typed prompt", () => {
+  const inner = JSON.stringify([["What is the capital of New Zealand?"], null, null]);
+  const body = new URLSearchParams({ "f.req": JSON.stringify([null, inner]) }).toString();
+  const extracted = extractPromptInput(body);
+  assert.equal(extracted.recognized, true);
+  assert.equal(extracted.bytes, Buffer.byteLength("What is the capital of New Zealand?"));
+});
+
 test("unrelated JSON is not treated as a prompt or a reply", () => {
   assert.equal(extractPromptInput(JSON.stringify({ ok: true, n: 1 })).recognized, false);
   assert.equal(extractReply("not an event stream").recognized, false);

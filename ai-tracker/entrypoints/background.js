@@ -6,8 +6,10 @@ import {
   record,
   recordPromptIO,
   recordReceived,
-  looksLikePrompt
+  looksLikePrompt,
+  countsAsPrompt
 } from '@/utils/stats-lib.js';
+import { extractPromptInput } from '@/utils/reply-text.js';
 import {
   DAILY_SHARE_ALARM,
   DAY_MS,
@@ -129,7 +131,29 @@ export default defineBackground({
     
     const pendingBodies = new Map(); // requestId -> body bytes
     const pendingMeta = new Map(); // requestId -> { bot, prompt, body }
+    const pendingPrompts = new Set(); // requestId whose body is a user message
     const meteredTabs = new Set(); // tabs where the page script is measuring bodies
+
+    function requestBodyText(requestBody) {
+      if (!requestBody) return "";
+      if (requestBody.formData) {
+        const pairs = [];
+        for (const [key, values] of Object.entries(requestBody.formData)) {
+          for (const value of values) pairs.push(key + "=" + value);
+        }
+        return pairs.join("&");
+      }
+      if (!requestBody.raw) return "";
+      let size = 0;
+      const parts = [];
+      for (const part of requestBody.raw) {
+        if (!part.bytes) continue;
+        size += part.bytes.byteLength;
+        if (size > 2_000_000) return "";
+        parts.push(new TextDecoder().decode(part.bytes));
+      }
+      return parts.join("");
+    }
     
     function contentLength(details) {
       const headers = details.responseHeaders || [];
@@ -143,6 +167,9 @@ export default defineBackground({
         if (shouldIgnore(details)) return;
         const b = bodyBytes(details.requestBody);
         if (b) pendingBodies.set(details.requestId, b);
+        const bot = chatbotFor(pageUrlOfSync(details)) || chatbotFor(details.url);
+        const recognized = extractPromptInput(requestBodyText(details.requestBody)).recognized;
+        if (countsAsPrompt(bot, details.url, details.method, recognized)) pendingPrompts.add(details.requestId);
       },
       { urls: ["<all_urls>"] },
       ["requestBody"]
@@ -167,7 +194,7 @@ export default defineBackground({
         (async () => {
           await ready;
           const bot = chatbotFor(await pageUrlOf(details)) || syncBot;
-          const isPrompt = looksLikePrompt(bot, details.url, details.method);
+          const isPrompt = pendingPrompts.has(details.requestId) || looksLikePrompt(bot, details.url, details.method);
           const metered = meteredTabs.has(details.tabId);
           pendingMeta.set(details.requestId, { bot, prompt: !!(isPrompt && bot && !metered), body });
           record(stats, bot, bytes, isPrompt);
@@ -203,6 +230,7 @@ export default defineBackground({
     const forget = (details) => {
       pendingBodies.delete(details.requestId);
       pendingMeta.delete(details.requestId);
+      pendingPrompts.delete(details.requestId);
     };
 
     // Body bytes the chatbot page actually read. Headers and Content-Length

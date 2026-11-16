@@ -189,8 +189,32 @@ function walkInput(node, texts, seen, depth) {
   }
 }
 
+function geminiFormPrompt(bodyText) {
+  if (!bodyText.includes("f.req=")) return "";
+  let freq = "";
+  try {
+    freq = new URLSearchParams(bodyText).get("f.req") || "";
+  } catch {
+    return "";
+  }
+  if (!freq) return "";
+  try {
+    const outer = JSON.parse(freq);
+    let inner = outer;
+    if (Array.isArray(outer) && typeof outer[1] === "string") inner = JSON.parse(outer[1]);
+    const head = Array.isArray(inner) ? inner[0] : null;
+    if (typeof head === "string" && head.trim()) return head;
+    if (Array.isArray(head) && typeof head[0] === "string" && head[0].trim()) return head[0];
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 function extractPromptInput(bodyText) {
   if (!bodyText || typeof bodyText !== "string") return { bytes: 0, recognized: false };
+  const geminiText = geminiFormPrompt(bodyText);
+  if (geminiText) return { bytes: utf8Length(geminiText), recognized: true };
   let parsed;
   try {
     parsed = JSON.parse(bodyText);

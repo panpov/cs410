@@ -132,14 +132,37 @@ export default defineContentScript({
         bodyPreview = Promise.resolve({ bytes: 0, text: "" });
       }
 
-      const responsePromise = nativeFetch.apply(this, arguments);
-      Promise.all([bodyPreview, responsePromise])
-        .then(([preview, response]) => observeFetch(url, method, preview, response))
-        .catch(() => {});
-      return responsePromise;
+      // Clone before the page is given the response. If the page starts
+      // reading first, response.clone() fails and a streamed reply is missed.
+      return nativeFetch.apply(this, arguments).then((response) => {
+        let contentLength = NaN;
+        try {
+          contentLength = parseInt(response.headers.get("content-length") || "", 10);
+        } catch {
+          /* opaque headers */
+        }
+        const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
+        const isPrompt = looksLikePrompt(bot, url, method);
+        let copy = null;
+        if (response.body && (!hasContentLength || isPrompt)) {
+          try {
+            copy = response.clone();
+          } catch {
+            copy = null;
+          }
+        }
+        bodyPreview.then((preview) => {
+          try {
+            observeFetch(url, method, preview, response, copy);
+          } catch {
+            /* counting must not break the page */
+          }
+        }).catch(() => {});
+        return response;
+      });
     };
 
-    function observeFetch(url, method, preview, response) {
+    function observeFetch(url, method, preview, response, copy) {
       const promptIn = promptInputBytes(preview.text, url, method);
       if (promptIn) {
         report({
@@ -163,15 +186,7 @@ export default defineContentScript({
       // Files that already declared a size are counted from Content-Length.
       // Read the body when the size is missing, or when this is a prompt and
       // we still need the text for a token estimate.
-      if (hasContentLength && !isPrompt) return;
-      if (!response.body) return;
-
-      let copy;
-      try {
-        copy = response.clone();
-      } catch {
-        return;
-      }
+      if (!copy || (hasContentLength && !isPrompt)) return;
       readStream(copy.body, isPrompt, (chunkBytes) => {
         if (hasContentLength || !chunkBytes) return;
         report({

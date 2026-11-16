@@ -215,6 +215,7 @@ function sumAi(ai) {
 }
 
 // OpenAI-style English rule of thumb: ~4 characters ≈ 1 token.
+// applying this rule to all chatbots, but could be just subject to change in the future
 function bytesToTokens(n) {
   return Math.max(0, Math.round((n || 0) / 4));
 }

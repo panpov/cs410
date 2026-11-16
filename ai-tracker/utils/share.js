@@ -1,5 +1,5 @@
-import { SHARE_DATABASE_URL } from '@/utils/share-config.js';
-import { ensureShape } from '@/utils/stats-lib.js';
+import { SHARE_DATABASE_URL } from './share-config.js';
+import { ensureShape } from './stats-lib.js';
 
 export const DAILY_SHARE_ALARM = "dailyShare";
 export const DAY_MS = 24 * 60 * 60 * 1000;

@@ -6,7 +6,6 @@ import {
   record,
   recordPromptIO,
   recordReceived,
-  addByteTotals,
   looksLikePrompt
 } from '@/utils/stats-lib.js';
 import {
@@ -15,6 +14,7 @@ import {
   submissionBody,
   postSubmission,
 } from '@/utils/share.js';
+import { applyMeterUpdate } from '@/utils/meter-account.js';
 
 export default defineBackground({
   type: 'module',
@@ -205,12 +205,6 @@ export default defineBackground({
       pendingMeta.delete(details.requestId);
     };
 
-    function clampBytes(value) {
-      const n = Number(value);
-      if (!Number.isFinite(n) || n <= 0) return 0;
-      return Math.min(Math.round(n), 8_000_000);
-    }
-
     // Body bytes the chatbot page actually read. Headers and Content-Length
     // are already counted above, so a body is added only when the response
     // had no length (the usual case for a streamed reply).
@@ -227,16 +221,9 @@ export default defineBackground({
       markMetered(sender);
       const bot = chatbotFor(sender.url || (sender.tab && sender.tab.url) || "");
       if (!bot) return false;
-      const extraIn = msg.hasContentLength ? 0 : clampBytes(msg.receivedBody);
-      const wsSent = clampBytes(msg.wsSent);
-      const wsReceived = clampBytes(msg.wsReceived);
-      const promptIn = clampBytes(msg.promptInTextBytes);
-      const promptOut = clampBytes(msg.promptOutTextBytes);
-      if (!extraIn && !wsSent && !wsReceived && !promptIn && !promptOut) return false;
-      addByteTotals(stats, bot, wsSent, extraIn + wsReceived);
-      if (promptIn || promptOut) recordPromptIO(stats, bot, promptIn, promptOut);
-      scheduleSave();
-      return true;
+      const applied = applyMeterUpdate(stats, bot, msg);
+      if (applied) scheduleSave();
+      return applied;
     }
     api.webRequest.onCompleted.addListener(forget, { urls: ["<all_urls>"] });
     api.webRequest.onErrorOccurred.addListener(forget, { urls: ["<all_urls>"] });

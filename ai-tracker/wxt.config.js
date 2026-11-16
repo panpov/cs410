@@ -19,7 +19,13 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: "ai-traffic-tracker@campus.edu",
-        strict_min_version: "128.0"
+        strict_min_version: "128.0",
+        // Sharing is opt-in. Firefox shows its own consent prompt for this
+        // optional category before the extension can upload the totals.
+        data_collection_permissions: {
+          required: ["none"],
+          optional: ["browsingActivity"]
+        }
       }
     }
   }

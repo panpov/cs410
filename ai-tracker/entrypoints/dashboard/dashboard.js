@@ -506,16 +506,23 @@ document.getElementById("shareStats").addEventListener("click", async () => {
     setShareStatus("Sharing is not configured. Add the database URL to share-config.js.", "err");
     return;
   }
-  // Firefox-only. Chrome also exposes `browser` in some versions, but not getBrowserInfo.
+  // Ask Firefox during the click, before any await, so the browser still
+  // counts this as the user's action and shows its consent prompt.
   const isFirefox = typeof browser !== "undefined" && typeof browser.runtime?.getBrowserInfo === "function";
-  if (isFirefox) {
+  const firefoxConsent = isFirefox ? browser.permissions.request({ data_collection: ["browsingActivity"] }) : null;
+  const firefoxPerms = isFirefox ? browser.permissions.getAll() : null;
+  if (firefoxConsent) {
     let granted = false;
+    let managed = false;
     try {
-      granted = await browser.permissions.request({ data_collection: ["browsingActivity"] });
+      const [answer, current] = await Promise.all([firefoxConsent, firefoxPerms]);
+      granted = answer;
+      managed = Boolean(current && Object.prototype.hasOwnProperty.call(current, "data_collection"));
     } catch {
       granted = false;
+      managed = false;
     }
-    if (!granted) {
+    if (managed && !granted) {
       setShareStatus("Firefox needs permission to transmit optional browsing totals before this can send.", "err");
       return;
     }

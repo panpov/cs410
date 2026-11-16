@@ -4,9 +4,9 @@ import {
   emptyStats,
   ensureShape,
   record,
+  recordPrompt,
   recordPromptIO,
   recordReceived,
-  looksLikePrompt,
   countsAsPrompt
 } from '@/utils/stats-lib.js';
 import { extractPromptInput } from '@/utils/reply-text.js';
@@ -16,7 +16,7 @@ import {
   submissionBody,
   postSubmission,
 } from '@/utils/share.js';
-import { applyMeterUpdate } from '@/utils/meter-account.js';
+import { applyMeterUpdate, createPromptSync } from '@/utils/meter-account.js';
 
 export default defineBackground({
   type: 'module',
@@ -130,9 +130,30 @@ export default defineBackground({
     // ---- Listeners ------------------------------------------------------------
     
     const pendingBodies = new Map(); // requestId -> body bytes
-    const pendingMeta = new Map(); // requestId -> { bot, prompt, body }
-    const pendingPrompts = new Set(); // requestId whose body is a user message
+    const pendingMeta = new Map(); // requestId -> { bot, body }
     const meteredTabs = new Set(); // tabs where the page script is measuring bodies
+    const promptSync = createPromptSync();
+
+    // webRequest can see a conversation POST that the page hook missed
+    // (Gemini's WebChannel keeps its own fetch). Wait briefly so a hook that
+    // did see the turn wins, and both browsers record that turn once.
+    function schedulePromptFallback(details, bot, bodyText) {
+      const extracted = extractPromptInput(bodyText);
+      if (!extracted.recognized || !extracted.bytes) return;
+      if (!countsAsPrompt(bot, details.url, details.method, true)) return;
+      let timer = null;
+      const keep = promptSync.onRequest(details.tabId, bot, details.requestId, () => clearTimeout(timer));
+      if (!keep) return;
+      const bytes = extracted.bytes;
+      timer = setTimeout(() => {
+        promptSync.drop(details.requestId);
+        ready.then(() => {
+          recordPrompt(stats, bot);
+          recordPromptIO(stats, bot, bytes, 0);
+          scheduleSave();
+        });
+      }, 3000);
+    }
 
     function requestBodyText(requestBody) {
       if (!requestBody) return "";
@@ -141,7 +162,9 @@ export default defineBackground({
         for (const [key, values] of Object.entries(requestBody.formData)) {
           for (const value of values) params.append(key, value);
         }
-        return params.toString();
+        const text = params.toString();
+        // Chrome sometimes sets an empty formData while Edge leaves the body in raw.
+        if (text) return text;
       }
       if (!requestBody.raw) return "";
       let size = 0;
@@ -168,8 +191,8 @@ export default defineBackground({
         const b = bodyBytes(details.requestBody);
         if (b) pendingBodies.set(details.requestId, b);
         const bot = chatbotFor(pageUrlOfSync(details)) || chatbotFor(details.url);
-        const recognized = extractPromptInput(requestBodyText(details.requestBody)).recognized;
-        if (countsAsPrompt(bot, details.url, details.method, recognized)) pendingPrompts.add(details.requestId);
+        const bodyText = requestBodyText(details.requestBody);
+        if (bot) schedulePromptFallback(details, bot, bodyText);
       },
       { urls: ["<all_urls>"] },
       ["requestBody"]
@@ -184,24 +207,16 @@ export default defineBackground({
         pendingBodies.delete(details.requestId);
         const bytes = body + headerBytes(details);
         const syncBot = chatbotFor(pageUrlOfSync(details));
-        const syncPrompt = looksLikePrompt(syncBot, details.url, details.method);
-        pendingMeta.set(details.requestId, {
-          bot: syncBot,
-          prompt: !!(syncPrompt && syncBot && !meteredTabs.has(details.tabId)),
-          body,
-        });
+        pendingMeta.set(details.requestId, { bot: syncBot, body });
 
         (async () => {
           await ready;
           const bot = chatbotFor(await pageUrlOf(details)) || syncBot;
-          const urlOrBody = pendingPrompts.has(details.requestId) || looksLikePrompt(bot, details.url, details.method);
-          const metered = meteredTabs.has(details.tabId);
-          const isPrompt = urlOrBody && !metered;
-          pendingMeta.set(details.requestId, { bot, prompt: !!(isPrompt && bot), body });
-          record(stats, bot, bytes, isPrompt);
-          // The page meter sends extracted text when it is installed. Until
-          // then, fall back to the raw request body so tokens still move.
-          if (isPrompt && bot && !metered) recordPromptIO(stats, bot, body, 0);
+          pendingMeta.set(details.requestId, { bot, body });
+          // Prompt counts come from the message text, not from this request.
+          // A prepare call, a socket heartbeat, and a real send would otherwise
+          // share one counter.
+          record(stats, bot, bytes, false);
           scheduleSave();
         })();
       },
@@ -219,9 +234,6 @@ export default defineBackground({
         const received = bodyLen + responseHeaderBytes(details);
         await ready;
         recordReceived(stats, bot, received);
-        if (meta && meta.prompt && bodyLen && !meteredTabs.has(details.tabId)) {
-          recordPromptIO(stats, meta.bot, 0, bodyLen);
-        }
         scheduleSave();
       },
       { urls: ["<all_urls>"] },
@@ -231,7 +243,6 @@ export default defineBackground({
     const forget = (details) => {
       pendingBodies.delete(details.requestId);
       pendingMeta.delete(details.requestId);
-      pendingPrompts.delete(details.requestId);
     };
 
     // Body bytes the chatbot page actually read. Headers and Content-Length
@@ -250,6 +261,8 @@ export default defineBackground({
       markMetered(sender);
       const bot = chatbotFor(sender.url || (sender.tab && sender.tab.url) || "");
       if (!bot) return false;
+      const tabId = sender.tab && sender.tab.id;
+      if (msg.promptInTextBytes && tabId >= 0) promptSync.onMeter(tabId, bot);
       const applied = applyMeterUpdate(stats, bot, msg);
       if (applied) scheduleSave();
       return applied;
@@ -297,6 +310,7 @@ export default defineBackground({
       return shareStatus();
     }
 
+    // sends stats to database, uses same installId if already set, otherwise generates a random ID
     async function performShare(reason) {
       await ready;
       const stored = await api.storage.local.get("installId");

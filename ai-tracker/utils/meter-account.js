@@ -8,6 +8,46 @@ function clampMeterBytes(value) {
   return Math.min(Math.round(n), 8_000_000);
 }
 
+// The page hook and webRequest can both see one send. Whichever reports the
+// prompt first counts it; the other is paired off so Edge and Chrome do not
+// double the turn when their hook timing differs.
+export function createPromptSync() {
+  const fallbacks = new Map();
+  const pendingMeter = [];
+
+  return {
+    onMeter(tabId, bot) {
+      for (const [id, item] of fallbacks) {
+        if (item.tabId === tabId && item.bot === bot) {
+          item.cancel();
+          fallbacks.delete(id);
+          return;
+        }
+      }
+      pendingMeter.push({ tabId, bot, at: Date.now() });
+      if (pendingMeter.length > 40) pendingMeter.shift();
+    },
+    onRequest(tabId, bot, requestId, cancel) {
+      const now = Date.now();
+      const index = pendingMeter.findIndex(
+        (item) => item.tabId === tabId && item.bot === bot && now - item.at < 5000
+      );
+      if (index >= 0) {
+        pendingMeter.splice(index, 1);
+        return false;
+      }
+      fallbacks.set(requestId, { tabId, bot, cancel });
+      return true;
+    },
+    drop(requestId) {
+      const item = fallbacks.get(requestId);
+      if (!item) return;
+      item.cancel();
+      fallbacks.delete(requestId);
+    },
+  };
+}
+
 export function applyMeterUpdate(stats, bot, msg) {
   const extraIn = msg.hasContentLength ? 0 : clampMeterBytes(msg.receivedBody);
   const wsSent = clampMeterBytes(msg.wsSent);

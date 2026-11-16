@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractPromptInput, extractReply } from "../../utils/reply-text.js";
+import { extractLatestAssistant, extractPromptInput, extractReply, takeStreamText } from "../../utils/reply-text.js";
 
 test("Claude stream deltas become the reply text", () => {
   const raw = [
@@ -83,3 +83,87 @@ test("unrelated JSON is not treated as a prompt or a reply", () => {
   assert.equal(extractPromptInput(JSON.stringify({ ok: true, n: 1 })).recognized, false);
   assert.equal(extractReply("not an event stream").recognized, false);
 });
+
+test("ChatGPT replays of older turns are not the reply, and inherited deltas are", () => {
+  const raw = [
+    "event: delta_encoding",
+    'data: "v1"',
+    "event: delta",
+    'data: {"p":"","o":"add","v":{"message":{"author":{"role":"user"},"content":{"content_type":"text","parts":["What is the capital of New Zealand?"]}}}}',
+    'data: {"p":"","o":"add","v":{"message":{"author":{"role":"system"},"content":{"content_type":"text","parts":["You are a large language model."]}}}}',
+    'data: {"p":"/message/content/parts/0","o":"append","v":"The capital"}',
+    'data: {"v":" of New Zealand is Wellington."}',
+    'data: {"p":"","o":"patch","v":[{"p":"/message/status","o":"replace","v":"finished_successfully"}]}',
+    "data: [DONE]",
+  ].join("\n");
+  assert.equal(extractReply(raw).text, "The capital of New Zealand is Wellington.");
+});
+
+test("ChatGPT websocket handoff frames carry the reply in encoded_item", () => {
+  const first = JSON.stringify([{
+    type: "message",
+    payload: { payload: { encoded_item: 'data: {"p":"/message/content/parts/0","o":"append","v":"The capital"}\n' } },
+  }]);
+  const second = JSON.stringify([{
+    type: "message",
+    payload: { payload: { encoded_item: 'data: {"v":" of New Zealand is Wellington."}\n' } },
+  }]);
+  const stream = takeStreamText(first) + "\n" + takeStreamText(second);
+  assert.equal(extractReply(stream).text, "The capital of New Zealand is Wellington.");
+});
+
+test("a ChatGPT conversation fetch counts only the current assistant message", () => {
+  const raw = JSON.stringify({
+    current_node: "asst",
+    mapping: {
+      user: { message: { author: { role: "user" }, content: { parts: ["What is the capital of New Zealand?"] } } },
+      old: { message: { author: { role: "assistant" }, content: { parts: ["An older and much longer answer that must not be counted as this turn."] } } },
+      asst: { message: { author: { role: "assistant" }, content: { parts: ["Wellington."] } } },
+    },
+  });
+  assert.equal(extractLatestAssistant(raw), "Wellington.");
+});
+
+test("Claude's current send is the prompt field, and chunk deltas are the reply", () => {
+  const body = JSON.stringify({
+    prompt: "What is the capital of New Zealand?",
+    rendering_mode: "messages",
+    attachments: [],
+    files: [],
+  });
+  const extracted = extractPromptInput(body);
+  assert.equal(extracted.recognized, true);
+  assert.equal(extracted.bytes, Buffer.byteLength("What is the capital of New Zealand?"));
+  const raw = [
+    'data: {"choices":[{"delta":{"content":"Wellington"}}]}',
+    'data: {"choices":[{"delta":{"content":"."}}]}',
+  ].join("\n");
+  assert.equal(extractReply(raw).text, "Wellington.");
+});
+
+test("Gemini processSession carries the prompt, and the reply is the first candidate text", () => {
+  const prompt = "What is the capital of New Zealand?";
+  const inner = JSON.stringify([[prompt, 0, null, null, null, null, 0], ["en"], [null, null, null]]);
+  const encoded = protoString(1, inner);
+  const body = new URLSearchParams({
+    count: "1",
+    ofs: "0",
+    req0___data__: Buffer.from(encoded).toString("base64"),
+  }).toString();
+  const extracted = extractPromptInput(body);
+  assert.equal(extracted.recognized, true);
+  assert.equal(extracted.bytes, Buffer.byteLength(prompt));
+  assert.equal(extractPromptInput("count=0&ofs=4").recognized, false);
+
+  const payload = [null, ["c_1", "r_1"], null, null, [[
+    "rc_1",
+    ["Wellington.", "a longer citation that is not the answer"],
+  ]]];
+  const raw = ")]}'\n" + JSON.stringify([["wrb.fr", null, JSON.stringify(payload)]]);
+  assert.equal(extractReply(raw).text, "Wellington.");
+});
+
+function protoString(field, value) {
+  const payload = Buffer.from(value);
+  return Buffer.concat([Buffer.from([(field << 3) | 2, payload.length]), payload]);
+}

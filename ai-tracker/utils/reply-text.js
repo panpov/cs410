@@ -18,6 +18,10 @@ function partText(part) {
   return "";
 }
 
+function isContentPart(path) {
+  return /^\/message\/content\/parts\/\d+$/.test(path || "");
+}
+
 // Returns true when this value contained a known reply shape.
 function opsFromValue(value, ops, depth) {
   if (depth > 14 || value == null) return false;
@@ -46,6 +50,27 @@ function opsFromValue(value, ops, depth) {
   const deltaType = (value.delta && value.delta.type) || value.type || "";
   if (deltaText && /text_delta|content_block/.test(String(deltaType))) {
     pushOp(ops, "add", deltaText);
+    return true;
+  }
+
+  if (Array.isArray(value.choices)) {
+    let matched = false;
+    for (const choice of value.choices) {
+      const content = choice && choice.delta && typeof choice.delta.content === "string"
+        ? choice.delta.content
+        : choice && choice.message && typeof choice.message.content === "string"
+          ? choice.message.content
+          : "";
+      if (content) {
+        pushOp(ops, "add", content);
+        matched = true;
+      }
+    }
+    if (matched) return true;
+  }
+
+  if (typeof value.completion === "string" && value.completion) {
+    pushOp(ops, "add", value.completion);
     return true;
   }
 
@@ -163,141 +188,144 @@ function mergeOps(ops) {
   return acc;
 }
 
-function extractReply(raw) {
-  const ops = opsFromRaw(raw);
-  const gemini = geminiReplyText(raw);
-  const text = ops.length ? mergeOps(ops) : "";
-  if (gemini && gemini.length > text.length) return { text: gemini, recognized: true };
-  if (!text) return { text: "", recognized: false };
-  return { text, recognized: true };
-}
-
-function walkInput(node, texts, seen, depth) {
-  if (!node || typeof node !== "object" || depth > 12 || seen.has(node)) return;
-  seen.add(node);
-  if (Array.isArray(node.parts)) {
-    for (const part of node.parts) {
-      if (typeof part === "string") texts.push(part);
-      else if (part && typeof part.text === "string") texts.push(part.text);
-    }
-  }
-  if (typeof node.content === "string" && (node.role || node.author)) texts.push(node.content);
-  if (typeof node.text === "string" && (node.type === "text" || node.type === "input_text")) {
-    texts.push(node.text);
-  }
-  if (typeof node.prompt === "string") texts.push(node.prompt);
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "parts") continue;
-    if (value && typeof value === "object") walkInput(value, texts, seen, depth + 1);
-  }
-}
-
-function geminiTurnPrompt(node, depth) {
-  if (depth > 14 || node == null) return "";
-  if (typeof node === "string") {
-    const trimmed = node.trim();
-    if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
-      try {
-        return geminiTurnPrompt(JSON.parse(trimmed), depth + 1);
-      } catch {
-        return "";
-      }
+// ChatGPT's live stream is JSON-pointer deltas. Later events omit p/o and
+// inherit them. The same socket also replays user and system messages; only
+// the assistant part text is the reply. A handoff puts that SSE inside
+// payload.payload.encoded_item on a websocket frame.
+function findEncodedItem(value, depth) {
+  if (depth > 8 || value == null) return "";
+  if (typeof value === "string") return "";
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findEncodedItem(item, depth + 1);
+      if (found) return found;
     }
     return "";
   }
-  if (!Array.isArray(node)) return "";
-  // StreamGenerate user turn: [prompt, 0, null, images, ...].
-  if (
-    typeof node[0] === "string" &&
-    node[0].trim() &&
-    (node[1] === 0 || node[1] === 1) &&
-    node.length >= 5
-  ) {
-    return node[0];
-  }
-  // Older shape: [[prompt], null, null].
-  if (
-    Array.isArray(node[0]) &&
-    node[0].length === 1 &&
-    typeof node[0][0] === "string" &&
-    node[0][0].trim() &&
-    node.length >= 2
-  ) {
-    return node[0][0];
-  }
-  for (const item of node) {
-    const found = geminiTurnPrompt(item, depth + 1);
+  if (typeof value !== "object") return "";
+  if (typeof value.encoded_item === "string" && value.encoded_item.includes("data:")) return value.encoded_item;
+  for (const item of Object.values(value)) {
+    const found = findEncodedItem(item, depth + 1);
     if (found) return found;
   }
   return "";
 }
 
-function geminiFormPrompt(bodyText) {
-  let payload = bodyText;
-  if (bodyText.includes("f.req=")) {
+function applyChatgpt(value, acc, lastPath) {
+  let saw = false;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const next = applyChatgpt(item, acc, lastPath);
+      acc = next.acc;
+      lastPath = next.lastPath;
+      saw = saw || next.saw;
+    }
+    return { acc, lastPath, saw };
+  }
+  if (!value || typeof value !== "object") return { acc, lastPath, saw };
+
+  if (value.o === "patch" && Array.isArray(value.v)) {
+    const next = applyChatgpt(value.v, acc, lastPath);
+    return { acc: next.acc, lastPath: next.lastPath, saw: next.saw };
+  }
+
+  const path = typeof value.p === "string" ? value.p : "";
+  const op = value.o;
+  const v = value.v;
+  // An explicit path replaces the inherited one, including a status path that
+  // should not swallow the next text fragment.
+  if (path) lastPath = path;
+
+  if (!path && op == null && typeof v === "string" && isContentPart(lastPath)) {
+    return { acc: acc + v, lastPath, saw: true };
+  }
+
+  if (isContentPart(path) && typeof v === "string") {
+    if (op === "replace") return { acc: v, lastPath, saw: true };
+    return { acc: acc + v, lastPath, saw: true };
+  }
+
+  const message = (v && typeof v === "object" && v.message) || value.message;
+  if (message && typeof message === "object") {
+    const role = (message.author && message.author.role) || message.role || "";
+    if (role && role !== "assistant") return { acc, lastPath, saw };
+    const parts = message.content && message.content.parts;
+    if (Array.isArray(parts)) {
+      const piece = parts.map(partText).join("");
+      if (piece && piece.length >= acc.length) acc = piece;
+      if (piece) saw = true;
+    }
+    return { acc, lastPath, saw };
+  }
+
+  if (v && typeof v === "object") return applyChatgpt(v, acc, lastPath);
+  return { acc, lastPath, saw };
+}
+
+function chatgptDataEvents(raw) {
+  let acc = "";
+  let lastPath = "";
+  let saw = false;
+  for (const line of String(raw || "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.toLowerCase().startsWith("data:")) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === "[DONE]") continue;
+    let value;
     try {
-      payload = new URLSearchParams(bodyText).get("f.req") || "";
+      value = JSON.parse(payload);
     } catch {
-      return "";
+      continue;
+    }
+    const next = applyChatgpt(value, acc, lastPath);
+    acc = next.acc;
+    lastPath = next.lastPath;
+    saw = saw || next.saw;
+  }
+  return saw ? acc : "";
+}
+
+function chatgptReplyText(raw) {
+  const text = String(raw || "");
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const encoded = findEncodedItem(JSON.parse(trimmed), 0);
+      if (encoded) {
+        const inner = chatgptDataEvents(encoded);
+        if (inner) return inner;
+      }
+    } catch {
+      /* not a websocket envelope */
     }
   }
-  if (!payload) return "";
-  try {
-    return geminiTurnPrompt(JSON.parse(payload), 0);
-  } catch {
-    return "";
+  const fromEvents = chatgptDataEvents(text);
+  if (fromEvents) return fromEvents;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const next = applyChatgpt(JSON.parse(trimmed), "", "");
+      if (next.saw) return next.acc;
+    } catch {
+      /* fall through */
+    }
   }
+  return "";
+}
+
+function candidateText(part) {
+  if (!Array.isArray(part)) return "";
+  const values = part[1];
+  if (typeof values === "string") return values.trim() ? values : "";
+  if (Array.isArray(values) && typeof values[0] === "string" && values[0].trim()) return values[0];
+  return "";
 }
 
 function geminiPayloadText(payload) {
   const group = Array.isArray(payload) ? payload[4] : null;
-  if (!Array.isArray(group)) return "";
-  let latest = "";
-  for (const part of group) {
-    if (!Array.isArray(part)) continue;
-    const values = part[1];
-    if (typeof values === "string" && values.trim()) latest = values;
-    else if (Array.isArray(values)) {
-      const strings = values.filter((value) => typeof value === "string" && value.trim());
-      if (strings.length) latest = strings[strings.length - 1];
-    }
-  }
-  return latest;
-}
-
-function geminiReplyText(raw) {
-  const text = String(raw || "").replace(/^\)\]\}'\s*/, "");
-  let best = "";
-  function consider(node, depth) {
-    if (depth > 16 || node == null) return;
-    if (typeof node === "string") {
-      const trimmed = node.trim();
-      if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
-        try {
-          consider(JSON.parse(trimmed), depth + 1);
-        } catch {
-          /* not a nested payload */
-        }
-      }
-      return;
-    }
-    if (!Array.isArray(node)) return;
-    if (node[0] === "wrb.fr") {
-      const piece = geminiPayloadText(node[2] && typeof node[2] === "string" ? safeJson(node[2]) : node[2]);
-      if (piece && piece.length >= best.length) best = piece;
-    }
-    for (const item of node) consider(item, depth + 1);
-  }
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || (trimmed[0] !== "[" && trimmed[0] !== "{")) continue;
-    try {
-      consider(JSON.parse(trimmed), 0);
-    } catch {
-      /* length prefixes and partial chunks are normal */
-    }
-  }
-  return best;
+  if (!Array.isArray(group) || !group.length) return "";
+  // Drafts are separate candidates. The web UI shows the first one, and each
+  // chunk repeats it in full, so the longest first-candidate snapshot wins.
+  return candidateText(group[0]);
 }
 
 function safeJson(value) {
@@ -308,9 +336,280 @@ function safeJson(value) {
   }
 }
 
+function considerGemini(node, depth, state) {
+  if (depth > 16 || node == null) return;
+  if (typeof node === "string") {
+    const trimmed = node.trim();
+    if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
+      try {
+        considerGemini(JSON.parse(trimmed), depth + 1, state);
+      } catch {
+        /* not a nested payload */
+      }
+    }
+    return;
+  }
+  if (!Array.isArray(node)) return;
+  if (node[0] === "wrb.fr") {
+    const piece = geminiPayloadText(node[2] && typeof node[2] === "string" ? safeJson(node[2]) : node[2]);
+    if (piece && piece.length >= state.best.length) state.best = piece;
+  }
+  for (const item of node) considerGemini(item, depth + 1, state);
+}
+
+function geminiReplyText(raw) {
+  const text = String(raw || "").replace(/^\)\]\}'\s*/, "");
+  const state = { best: "" };
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || (trimmed[0] !== "[" && trimmed[0] !== "{")) continue;
+    try {
+      considerGemini(JSON.parse(trimmed), 0, state);
+    } catch {
+      /* length prefixes and partial chunks are normal */
+    }
+  }
+  if (!state.best) {
+    for (const piece of embeddedTexts(text)) considerGemini(piece, 0, state);
+  }
+  return state.best;
+}
+
+// SSE text to append to a socket buffer. One websocket frame often holds only
+// the next inherited deltas, so the path from the previous frame has to stay.
+function takeStreamText(raw) {
+  const text = String(raw || "");
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const encoded = findEncodedItem(JSON.parse(trimmed), 0);
+      if (encoded) return encoded;
+    } catch {
+      /* not an envelope */
+    }
+  }
+  if (trimmed.includes("data:")) return text;
+  return "";
+}
+
+function extractReply(raw) {
+  const gpt = chatgptReplyText(raw);
+  if (gpt) return { text: gpt, recognized: true };
+  const ops = opsFromRaw(raw);
+  const generic = ops.length ? mergeOps(ops) : "";
+  const gemini = geminiReplyText(raw);
+  if (gemini && gemini.length > generic.length) return { text: gemini, recognized: true };
+  if (!generic) return { text: "", recognized: false };
+  return { text: generic, recognized: true };
+}
+
+// GET /backend-api/conversation/{id} after a handoff. current_node is the
+// visible turn; older mapping entries are history and must not be counted.
+function extractLatestAssistant(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(raw || ""));
+  } catch {
+    return "";
+  }
+  if (!parsed || typeof parsed !== "object" || !parsed.current_node || !parsed.mapping) return "";
+  const node = parsed.mapping[parsed.current_node];
+  const message = node && node.message;
+  if (!message || typeof message !== "object") return "";
+  const role = (message.author && message.author.role) || message.role || "";
+  if (role !== "assistant") return "";
+  const parts = message.content && message.content.parts;
+  if (!Array.isArray(parts)) return "";
+  return parts.map(partText).join("");
+}
+
+function findGeminiPrompt(node, depth) {
+  if (depth > 14 || node == null) return "";
+  if (typeof node === "string") {
+    const trimmed = node.trim();
+    if (!trimmed || (trimmed[0] !== "[" && trimmed[0] !== "{")) return "";
+    try {
+      return findGeminiPrompt(JSON.parse(trimmed), depth + 1);
+    } catch {
+      return "";
+    }
+  }
+  if (!Array.isArray(node)) return "";
+  // StreamGenerate / processSession message slot: [prompt, 0, null, images, ...].
+  if (
+    typeof node[0] === "string" &&
+    node[0].trim() &&
+    (node[1] === 0 || node[1] === 1) &&
+    node.length >= 5
+  ) {
+    return node[0];
+  }
+  // Older inner list: [[prompt], null, null]. Kept narrow so id tuples miss it.
+  if (
+    Array.isArray(node[0]) &&
+    node[0].length === 1 &&
+    typeof node[0][0] === "string" &&
+    node[0][0].trim() &&
+    node.length >= 2 &&
+    node.length <= 4
+  ) {
+    return node[0][0];
+  }
+  for (const item of node) {
+    const found = findGeminiPrompt(item, depth + 1);
+    if (found) return found;
+  }
+  return "";
+}
+
+function readVarint(bytes, index) {
+  let value = 0;
+  let shift = 0;
+  let i = index;
+  while (i < bytes.length && shift < 35) {
+    const byte = bytes[i++];
+    value += (byte & 0x7f) * 2 ** shift;
+    if ((byte & 0x80) === 0) return [value, i];
+    shift += 7;
+  }
+  return null;
+}
+
+function textIfPrintable(bytes) {
+  if (!bytes || !bytes.length || bytes.length > 200_000) return "";
+  let odd = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const c = bytes[i];
+    if (c === 9 || c === 10 || c === 13) continue;
+    if (c < 32 || c === 127) odd += 1;
+  }
+  if (odd > bytes.length * 0.08) return "";
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return "";
+  }
+}
+
+function protoStrings(bytes, depth, out) {
+  if (depth > 6 || !bytes || bytes.length > 2_000_000 || out.length > 80) return;
+  let i = 0;
+  while (i < bytes.length && out.length < 80) {
+    const tag = readVarint(bytes, i);
+    if (!tag || tag[0] < 8) return;
+    i = tag[1];
+    const wire = tag[0] & 7;
+    if (wire === 0) {
+      const next = readVarint(bytes, i);
+      if (!next) return;
+      i = next[1];
+    } else if (wire === 1) {
+      if (i + 8 > bytes.length) return;
+      i += 8;
+    } else if (wire === 5) {
+      if (i + 4 > bytes.length) return;
+      i += 4;
+    } else if (wire === 2) {
+      const len = readVarint(bytes, i);
+      if (!len) return;
+      i = len[1];
+      const size = len[0];
+      if (size < 0 || i + size > bytes.length) return;
+      const slice = bytes.subarray(i, i + size);
+      i += size;
+      const text = textIfPrintable(slice);
+      if (text) out.push(text);
+      if (slice.length > 1) protoStrings(slice, depth + 1, out);
+    } else {
+      return;
+    }
+  }
+}
+
+function decodeBase64(value) {
+  const cleaned = String(value || "").replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (cleaned.length < 8 || cleaned.length % 4 === 1) return null;
+  if (!/^[A-Za-z0-9+/]+=*$/.test(cleaned)) return null;
+  try {
+    const bin = atob(cleaned);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function embeddedTexts(raw) {
+  const out = [];
+  const text = String(raw || "");
+  const bytes = decodeBase64(text);
+  if (bytes) protoStrings(bytes, 0, out);
+  const pattern = /[A-Za-z0-9+/_-]{80,}={0,2}/g;
+  let match;
+  while ((match = pattern.exec(text)) && out.length < 80) {
+    const decoded = decodeBase64(match[0]);
+    if (!decoded) continue;
+    const asText = textIfPrintable(decoded);
+    if (asText) out.push(asText);
+    protoStrings(decoded, 0, out);
+  }
+  return out;
+}
+
+function promptFromEncoded(value) {
+  const direct = findGeminiPrompt(value, 0);
+  if (direct) return direct;
+  for (const piece of embeddedTexts(value)) {
+    const found = findGeminiPrompt(piece, 0);
+    if (found) return found;
+  }
+  return "";
+}
+
+function geminiPromptText(bodyText) {
+  const text = String(bodyText || "");
+  if (text.includes("f.req=") || text.includes("req0___data__=") || text.includes("req0_data=")) {
+    try {
+      const params = new URLSearchParams(text);
+      const encoded = params.get("req0___data__") || params.get("req0_data") || "";
+      if (encoded) {
+        const found = promptFromEncoded(encoded);
+        if (found) return found;
+      }
+      const freq = params.get("f.req") || "";
+      if (freq) {
+        const found = findGeminiPrompt(freq, 0);
+        if (found) return found;
+      }
+    } catch {
+      /* not a form body */
+    }
+  }
+  return findGeminiPrompt(text, 0);
+}
+
+function userTurnText(parsed) {
+  if (!parsed || typeof parsed !== "object") return "";
+  if (typeof parsed.prompt === "string" && parsed.prompt.trim()) return parsed.prompt;
+  const list = Array.isArray(parsed.messages) ? parsed.messages : Array.isArray(parsed.contents) ? parsed.contents : null;
+  if (!list) return "";
+  let text = "";
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const role = item.role || (item.author && item.author.role) || "";
+    if (role && role !== "user" && role !== "human") continue;
+    if (typeof item.content === "string") text = item.content;
+    else if (item.content && Array.isArray(item.content.parts)) text = item.content.parts.map(partText).join("");
+    else if (Array.isArray(item.parts)) text = item.parts.map(partText).join("");
+    else if (typeof item.text === "string") text = item.text;
+  }
+  return text;
+}
+
 function extractPromptInput(bodyText) {
   if (!bodyText || typeof bodyText !== "string") return { bytes: 0, recognized: false };
-  const geminiText = geminiFormPrompt(bodyText);
+  const geminiText = geminiPromptText(bodyText);
   if (geminiText) return { bytes: utf8Length(geminiText), recognized: true };
   let parsed;
   try {
@@ -318,16 +617,33 @@ function extractPromptInput(bodyText) {
   } catch {
     return { bytes: 0, recognized: false };
   }
-  if (!parsed || typeof parsed !== "object") return { bytes: 0, recognized: false };
-  const shaped =
-    Array.isArray(parsed.messages) ||
-    Array.isArray(parsed.contents) ||
-    typeof parsed.prompt === "string" ||
-    parsed.action === "next";
-  const texts = [];
-  walkInput(parsed, texts, new Set(), 0);
-  if (!shaped || !texts.length) return { bytes: 0, recognized: false };
-  return { bytes: utf8Length(texts.join("")), recognized: true };
+  const text = userTurnText(parsed);
+  if (!text) return { bytes: 0, recognized: false };
+  return { bytes: utf8Length(text), recognized: true };
 }
 
-export { utf8Length, extractReply, extractPromptInput };
+function extractReplyBytes(bytes) {
+  if (!bytes || !bytes.length) return "";
+  const strings = [];
+  protoStrings(bytes, 0, strings);
+  let best = "";
+  for (const piece of strings) {
+    const reply = extractReply(piece);
+    if (reply.recognized && reply.text.length > best.length) best = reply.text;
+  }
+  const decoded = textIfPrintable(bytes);
+  if (decoded) {
+    const reply = extractReply(decoded);
+    if (reply.recognized && reply.text.length > best.length) best = reply.text;
+  }
+  return best;
+}
+
+export {
+  utf8Length,
+  extractReply,
+  extractReplyBytes,
+  extractPromptInput,
+  extractLatestAssistant,
+  takeStreamText,
+};

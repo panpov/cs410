@@ -1,6 +1,7 @@
 const CHATBOTS = {
   chatgpt: ["chatgpt.com", "chat.openai.com"],
-  gemini: ["gemini.google.com"],
+  // The logged-in web app sends the turn to geminiweb-pa, not gemini.google.com.
+  gemini: ["gemini.google.com", "geminiweb-pa.clients6.google.com"],
   claude: ["claude.ai"],
 };
 
@@ -17,7 +18,7 @@ const COLORS = {
 // request text. Prompt counting itself uses the path checks below.
 const INFERENCE_HINTS = {
   chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation", "/backend-anon/conversation", "/backend-alt/conversation"],
-  gemini: ["streamgenerate", "generatecontent", "bardfrontendservice"],
+  gemini: ["streamgenerate", "generatecontent", "processsession"],
   claude: ["/completion", "append_message", "/v1/messages", "retry_completion"],
 };
 
@@ -153,18 +154,22 @@ function looksLikePrompt(bot, url, method) {
   }
   if (bot === "gemini") {
     const haystack = path + search;
-    return haystack.includes("streamgenerate") || haystack.includes("generatecontent") || haystack.includes("bardfrontendservice");
+    // StreamGenerate is the older web RPC. processSession is the WebChannel
+    // send. Other BardChatUi RPCs (titles, config, sync) are not turns.
+    return haystack.includes("streamgenerate") || haystack.includes("generatecontent") || haystack.includes("processsession");
   }
   return false;
 }
 
-// A known send URL counts even when the body cannot be read. A recognized
-// message body also counts, so a chatbot can move to a new URL and still
-// register. Side requests are excluded in either case.
+// Conversation URL, and for Gemini a body that actually holds the user turn.
+// Gemini heartbeats and batchexecute sync calls reuse similar JSON, so a
+// recognized body on some other URL is not a send.
 function countsAsPrompt(bot, url, method, bodyRecognized) {
   const m = (method || "GET").toUpperCase();
   if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
-  return looksLikePrompt(bot, url, method) || !!bodyRecognized;
+  if (!looksLikePrompt(bot, url, method)) return false;
+  if (bot === "gemini") return !!bodyRecognized;
+  return true;
 }
 
 function addToBucket(bucket, bot, bytes, isPrompt) {

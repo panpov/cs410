@@ -56,8 +56,11 @@ test("only completion calls count as prompts", () => {
   assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/conversation/init", "POST"), false);
   assert.equal(looksLikePrompt("chatgpt", "https://chatgpt.com/backend-api/conversation", "GET"), false);
   assert.equal(looksLikePrompt("gemini", "https://gemini.google.com/path?op=StreamGenerate", "POST"), true);
-  assert.equal(looksLikePrompt("gemini", "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=abc", "POST"), false);
-  assert.equal(countsAsPrompt("gemini", "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=abc", "POST", true), true);
+  assert.equal(looksLikePrompt("gemini", "https://geminiweb-pa.clients6.google.com/v1/processSession?VER=8&SID=1", "POST"), true);
+  assert.equal(looksLikePrompt("gemini", "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=MaZiqc", "POST"), false);
+  assert.equal(countsAsPrompt("gemini", "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids=MaZiqc", "POST", true), false);
+  assert.equal(countsAsPrompt("gemini", "https://geminiweb-pa.clients6.google.com/v1/processSession?VER=8", "POST", false), false);
+  assert.equal(countsAsPrompt("gemini", "https://geminiweb-pa.clients6.google.com/v1/processSession?VER=8", "POST", true), true);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/new", "POST"), false);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/api/organizations/o/chat_conversations", "POST"), false);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/api/chat_conversations/1/completion", "POST"), true);

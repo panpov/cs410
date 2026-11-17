@@ -19,10 +19,18 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@types/animejs": "^3.1.13",
+    "@types/d3": "^7.4.3",
+    "@types/matter-js": "^0.20.2",
     "selenium-webdriver": "^4.51.0",
     "typescript": "^5.9.3",
     "vite": "^8.1.5",
     "web-ext": "^10.5.0",
     "wxt": "^0.21.3"
+  },
+  "dependencies": {
+    "animejs": "^4.5.0",
+    "d3": "^7.9.2",
+    "matter-js": "^0.20.0"
   }
 }

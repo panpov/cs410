@@ -3,8 +3,8 @@
     "submissions": {
       ".read": false,
       "$id": {
-        ".write": "!data.exists() && newData.exists()",
-        ".validate": "newData.hasChildren(['sentAt', 'version', 'installId', 'stats']) && newData.child('sentAt').isNumber() && newData.child('version').isString() && newData.child('version').val().length <= 20 && newData.child('installId').isString() && newData.child('installId').val().length === 36 && newData.child('stats').hasChild('since') && newData.child('stats').hasChild('ai') && newData.child('stats').hasChild('nonAi') && newData.child('stats').child('since').isNumber()"
+        ".write": "newData.exists() && newData.child('installId').val() == $id",
+        ".validate": "newData.hasChildren(['sentAt', 'version', 'installId', 'reason', 'since', 'ai', 'totalBytes', 'bytesIn', 'bytesOut', 'totalTokens', 'tokensIn', 'tokensOut', 'prompts', 'environment', 'days', 'hours']) && !newData.hasChild('nonAi') && !newData.hasChild('requests') && newData.child('sentAt').isNumber() && newData.child('version').isString() && newData.child('version').val().length <= 20 && newData.child('installId').isString() && newData.child('installId').val().length === 36 && newData.child('reason').isString() && newData.child('since').isNumber() && newData.child('totalBytes').isNumber() && newData.child('bytesIn').isNumber() && newData.child('bytesOut').isNumber() && newData.child('totalTokens').isNumber() && newData.child('tokensIn').isNumber() && newData.child('tokensOut').isNumber() && newData.child('prompts').isNumber() && newData.child('environment').hasChildren(['wh', 'waterMl', 'co2g'])"
       }
     }
   }

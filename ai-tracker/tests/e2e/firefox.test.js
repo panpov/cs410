@@ -137,7 +137,9 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
 
     const posted = JSON.parse(fixture.sharedPosts.at(-1) || "null");
     assert.equal(posted.reason, "manual");
-    assert.equal(typeof posted.stats.nonAi.bytesIn, "number");
+    assert.equal(typeof posted.bytesIn, "number");
+    assert.equal(posted.nonAi, undefined);
+    assert.equal(JSON.stringify(posted).includes('"requests"'), false);
     const text = JSON.stringify(posted);
     assert.equal(text.includes("http://"), false);
     assert.equal(text.includes("https://"), false);

@@ -460,14 +460,12 @@ function wireSeg(id, attr, key) {
 function renderSharePreview(stats) {
   const el = document.getElementById("sharePreview");
   if (!el || !stats) return;
-  el.textContent = JSON.stringify(
-    submissionBody(stats, "assigned-when-you-send", {
-      version: api.runtime.getManifest().version,
-      reason: "manual",
-    }),
-    null,
-    2
-  );
+  const preview = submissionBody(stats, "assigned-when-you-send", {
+    version: api.runtime.getManifest().version,
+    reason: "manual",
+  });
+  delete preview.installId;
+  el.textContent = JSON.stringify(preview, null, 2);
 }
 
 function setShareStatus(text, kind) {
@@ -535,7 +533,7 @@ document.getElementById("shareStats").addEventListener("click", async () => {
   }
   const ok = confirm(
     "Send anonymous aggregate totals to the study database?\n\n" +
-      "This includes sent and received bytes, requests, prompts, and token estimates, plus a random install id. " +
+      "This includes sent and received bytes, prompts, token estimates, and energy, water, and carbon estimates. " +
       "After this first send, the extension will upload once a day automatically until you press Stop daily sharing. " +
       "It does not include page URLs or message text."
   );
@@ -548,10 +546,7 @@ document.getElementById("shareStats").addEventListener("click", async () => {
     const result = await api.runtime.sendMessage({ type: "share" });
     if (!result || !result.ok) throw new Error((result && result.error) || "unknown error");
     applyShareStatus(result);
-    setShareStatus(
-      "Sent. Daily sharing is on. Record id " + (result.name || "saved") + ".",
-      "ok"
-    );
+    setShareStatus("Sent. Daily sharing is on.", "ok");
   } catch (error) {
     setShareStatus("Could not send: " + error.message + ". Check the database rules.", "err");
   } finally {

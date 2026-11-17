@@ -76,7 +76,7 @@ for (const target of browserTargets()) {
       extensionId = loaded.id;
       await context.route(/firebaseio\.com|firebasedatabase\.app/i, async (route) => {
         const request = route.request();
-        if (request.method() === "POST" && request.url().includes("/submissions.json")) {
+        if (request.method() === "PUT" && request.url().includes("/submissions/")) {
           sharedPosts.push(request.postData() || "");
           await route.fulfill({
             status: 200,
@@ -198,7 +198,9 @@ for (const target of browserTargets()) {
 
       const posted = JSON.parse(sharedPosts.at(-1) || "null");
       expect(posted.reason).toBe("manual");
-      expect(posted.stats.nonAi.bytesIn).toEqual(expect.any(Number));
+      expect(posted.bytesIn).toEqual(expect.any(Number));
+      expect(posted.nonAi).toBeUndefined();
+      expect(JSON.stringify(posted)).not.toContain('"requests"');
       expect(JSON.stringify(posted).includes("http://")).toBe(false);
       expect(JSON.stringify(posted).includes("https://")).toBe(false);
 

@@ -301,7 +301,7 @@ export async function startFixture() {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
-      if (req.method === "POST" && (req.url || "").includes("/submissions.json")) {
+      if (req.method === "PUT" && (req.url || "").includes("/submissions/")) {
         sharedPosts.push(Buffer.concat(chunks).toString("utf8"));
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ name: "-testRecord" }));

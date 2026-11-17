@@ -295,11 +295,10 @@ export default defineBackground({
     }
 
     async function shareStatus() {
-      const stored = await api.storage.local.get(["autoShare", "lastShareAt", "lastShareId", "installId"]);
+      const stored = await api.storage.local.get(["autoShare", "lastShareAt"]);
       return {
         autoShare: !!stored.autoShare,
         lastShareAt: stored.lastShareAt || null,
-        lastShareId: stored.lastShareId || null,
         configured: true,
       };
     }
@@ -328,21 +327,18 @@ export default defineBackground({
         version: api.runtime.getManifest().version,
         reason,
       });
-      const result = await postSubmission(body);
+      await postSubmission(body);
       const lastShareAt = Date.now();
       await api.storage.local.set({
         installId,
         autoShare: true,
         lastShareAt,
-        lastShareId: result.name || "",
       });
       await scheduleDailyShare();
       return {
         ok: true,
-        name: result.name || "",
         autoShare: true,
         lastShareAt,
-        lastShareId: result.name || "",
       };
     }
 

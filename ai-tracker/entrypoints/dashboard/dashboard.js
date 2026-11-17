@@ -366,7 +366,7 @@ function renderTokens(stats) {
     const barOut = maxTok ? (t.out / maxTok) * 100 : 0;
     row.innerHTML = `
       <span>${NAMES[key]}</span>
-      <span class="bar"><i style="width:${barIn}%;background:#2f6f62"></i><i style="width:${barOut}%;background:${COLORS[key]}"></i></span>
+      <span class="bar"><i style="width:${barIn}%;background:#2f6f62"></i><i style="width:${barOut}%;background:#c4552d"></i></span>
       <span class="num">${fmtTokens(t.in + t.out)}</span>
     `;
     rows.appendChild(row);

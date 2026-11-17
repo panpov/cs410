@@ -137,10 +137,19 @@ export default defineBackground({
     // webRequest can see a conversation POST that the page hook missed
     // (Gemini's WebChannel keeps its own fetch). Wait briefly so a hook that
     // did see the turn wins, and both browsers record that turn once.
+    const recentPrompt = new Map();
+
     function schedulePromptFallback(details, bot, bodyText) {
       const extracted = extractPromptInput(bodyText);
       if (!extracted.recognized || !extracted.bytes) return;
       if (!countsAsPrompt(bot, details.url, details.method, true)) return;
+      // One Gemini turn is posted twice (the generate payload and the small
+      // user packet). The text matches, so the second post is the same prompt.
+      const key = `${details.tabId}:${bot}`;
+      const now = Date.now();
+      const previous = recentPrompt.get(key);
+      if (previous && previous.text === extracted.text && now - previous.at < 1500) return;
+      recentPrompt.set(key, { text: extracted.text, at: now });
       let timer = null;
       const keep = promptSync.onRequest(details.tabId, bot, details.requestId, () => clearTimeout(timer));
       if (!keep) return;

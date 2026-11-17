@@ -2,7 +2,7 @@
 // WebSocket bodies. webRequest never receives those streamed bodies on
 // Chrome or Safari. Only byte counts leave this script — not URLs or text.
 import { CHATBOTS, looksLikePrompt, countsAsPrompt } from "@/utils/stats-lib.js";
-import { extractLatestAssistant, extractPromptInput, extractReply, extractReplyBytes, takeStreamText, utf8Length } from "@/utils/reply-text.js";
+import { extractLatestAssistant, extractPromptInput, extractReply, extractReplyBytes, readGeminiChannel, takeStreamText, utf8Length } from "@/utils/reply-text.js";
 
 const MATCHES = [
   "*://chatgpt.com/*",
@@ -36,9 +36,18 @@ export default defineContentScript({
     let assistantText = "";
     let assistantReported = 0;
     let awaitingAssistant = false;
+    let recentPrompt = { text: "", at: 0 };
+    const geminiStreams = new Set();
 
     function notePrompt(bytes) {
       if (!bytes) return;
+      for (const xhr of geminiStreams) {
+        try {
+          xhr.__replyCursor = (xhr.responseText || "").length;
+        } catch {
+          xhr.__replyCursor = 0;
+        }
+      }
       assistantText = "";
       assistantReported = 0;
       awaitingAssistant = true;
@@ -128,11 +137,31 @@ export default defineContentScript({
       return "";
     }
 
-    // extracting input bytes from the prompt text exclusively
-    function promptInputBytes(bodyText, url, method) {
+    // The cold-start payload and the small follow-up packet can both carry
+    // the same user text a few milliseconds apart. Count that turn once.
+    function noteUserPrompt(bodyText, url, method) {
       const extracted = extractPromptInput(bodyText);
-      if (!countsAsPrompt(bot, url, method, extracted.recognized) || !extracted.recognized) return 0;
-      return extracted.bytes;
+      if (!extracted.text || !countsAsPrompt(bot, url, method, extracted.recognized)) return;
+      const now = Date.now();
+      if (extracted.text === recentPrompt.text && now - recentPrompt.at < 1500) return;
+      recentPrompt = { text: extracted.text, at: now };
+      notePrompt(extracted.bytes);
+    }
+
+    function takeGeminiReply(xhr) {
+      const url = (xhr.__aiMeter && xhr.__aiMeter.url) || "";
+      if (!/processsession|streamgenerate|generatecontent/i.test(url)) return;
+      let text = "";
+      try {
+        text = xhr.responseText || "";
+      } catch {
+        return;
+      }
+      const cursor = xhr.__replyCursor || 0;
+      if (!text || cursor > text.length) return;
+      const read = readGeminiChannel(text.slice(cursor));
+      if ((xhr.__replyCursor || 0) === cursor) xhr.__replyCursor = cursor + read.consumed;
+      if (read.text) noteAssistantText(read.text);
     }
 
     // extract bytes from the body of a request
@@ -217,8 +246,7 @@ export default defineContentScript({
 
     function observeFetch(url, method, preview, response, copy) {
       const recognized = extractPromptInput(preview.text).recognized;
-      const promptIn = promptInputBytes(preview.text, url, method);
-      if (promptIn) notePrompt(promptIn);
+      noteUserPrompt(preview.text, url, method);
 
       let contentLength = NaN;
       try {
@@ -229,7 +257,8 @@ export default defineContentScript({
       const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
       const isPrompt = countsAsPrompt(bot, url, method, recognized);
       const detail = conversationDetail(url);
-      const wantText = isPrompt || detail;
+      const geminiStream = /processsession|streamgenerate|generatecontent/i.test(url);
+      const wantText = isPrompt || detail || geminiStream;
       // Files that already declared a size are counted from Content-Length.
       // Read the body when the size is missing, or when the bytes are a turn.
       if (!copy || (hasContentLength && !wantText)) return;
@@ -253,6 +282,8 @@ export default defineContentScript({
       if (conversationDetail(url)) return extractLatestAssistant(text);
       const reply = extractReply(text);
       if (reply.recognized && reply.text) return reply.text;
+      const channel = readGeminiChannel(text).text;
+      if (channel) return channel;
       if (bytes && /processsession|streamgenerate|generatecontent/i.test(url)) return extractReplyBytes(bytes);
       return "";
     }
@@ -291,19 +322,37 @@ export default defineContentScript({
     const nativeSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url) {
       this.__aiMeter = { method: String(method || "GET").toUpperCase(), url: absoluteUrl(url) };
+      if (/processsession|streamgenerate|generatecontent/i.test(this.__aiMeter.url)) geminiStreams.add(this);
       return nativeOpen.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function (body) {
       const meta = this.__aiMeter || { method: "GET", url: "" };
+      if (typeof body === "string") {
+        meta.bodyText = body;
+        noteUserPrompt(body, meta.url, meta.method);
+      } else if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
+        meta.bodyText = body.toString();
+        noteUserPrompt(meta.bodyText, meta.url, meta.method);
+      }
       describeBody(body instanceof ReadableStream ? null : body).then((preview) => {
         meta.bodyText = preview.text;
-        const promptIn = promptInputBytes(preview.text, meta.url, meta.method);
-        if (promptIn) notePrompt(promptIn);
+        if (typeof body !== "string" && !(typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams)) {
+          noteUserPrompt(preview.text, meta.url, meta.method);
+        }
       }).catch(() => {});
 
       this.__aiMeterSeen = 0;
+      this.addEventListener("readystatechange", () => {
+        if (this.readyState < 3) return;
+        try {
+          takeGeminiReply(this);
+        } catch {
+          /* body not readable yet */
+        }
+      });
       this.addEventListener("progress", () => {
         try {
+          takeGeminiReply(this);
           const type = this.responseType || "";
           if (type !== "" && type !== "text") return;
           const headerLen = parseInt(this.getResponseHeader("content-length") || "", 10);
@@ -325,6 +374,7 @@ export default defineContentScript({
         }
       });
       this.addEventListener("loadend", () => {
+        geminiStreams.delete(this);
         try {
           finishXhr(this, meta);
         } catch {
@@ -344,7 +394,8 @@ export default defineContentScript({
       const hasContentLength = Number.isFinite(headerLen) && headerLen > 0;
       const isPrompt = countsAsPrompt(bot, meta.url, meta.method, extractPromptInput(meta.bodyText || "").recognized);
       const detail = conversationDetail(meta.url);
-      const wantText = isPrompt || detail;
+      const geminiStream = /processsession|streamgenerate|generatecontent/i.test(meta.url || "");
+      const wantText = isPrompt || detail || geminiStream;
       if (hasContentLength && !wantText) return;
       const type = xhr.responseType || "";
 
@@ -370,7 +421,8 @@ export default defineContentScript({
         const text = xhr.responseText || "";
         const total = utf8Length(text);
         const delta = Math.max(0, total - (xhr.__aiMeterSeen || 0));
-        emit(delta, wantText ? text : "", null);
+        if (geminiStream) takeGeminiReply(xhr);
+        emit(delta, wantText && !geminiStream ? text : "", null);
         return;
       }
       if (type === "json") {

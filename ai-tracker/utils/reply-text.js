@@ -395,12 +395,13 @@ function takeStreamText(raw) {
 function extractReply(raw) {
   const gpt = chatgptReplyText(raw);
   if (gpt) return { text: gpt, recognized: true };
+  const channel = readGeminiChannel(raw).text;
   const ops = opsFromRaw(raw);
   const generic = ops.length ? mergeOps(ops) : "";
   const gemini = geminiReplyText(raw);
-  if (gemini && gemini.length > generic.length) return { text: gemini, recognized: true };
-  if (!generic) return { text: "", recognized: false };
-  return { text: generic, recognized: true };
+  const best = [channel, gemini, generic].reduce((longest, piece) => (piece && piece.length > longest.length ? piece : longest), "");
+  if (!best) return { text: "", recognized: false };
+  return { text: best, recognized: true };
 }
 
 // GET /backend-api/conversation/{id} after a handoff. current_node is the
@@ -557,12 +558,112 @@ function embeddedTexts(raw) {
   return out;
 }
 
+function isMetadataText(text) {
+  const value = String(text || "").trim();
+  if (!value) return true;
+  if (/^https?:\/\//i.test(value)) return true;
+  if (/^boq[_-]/i.test(value)) return true;
+  if (/^[a-z]{2}(-[A-Z]{2})?$/.test(value)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f-]{8,}$/i.test(value)) return true;
+  if (/^[0-9a-f]{8,}$/i.test(value)) return true;
+  if (/^[A-Za-z0-9_.:/+-]{12,}$/.test(value)) return true;
+  return !/[A-Za-z0-9]/.test(value);
+}
+
+// Leaf strings with their field path. A printable parent is not a leaf when
+// the bytes are themselves a protobuf message, which is how the user text is
+// wrapped inside processSession.
+function protoLeaves(bytes) {
+  const out = [];
+  function walk(view, path, depth) {
+    if (depth > 8 || !view || !view.length || out.length > 100) return false;
+    let index = 0;
+    let parsed = false;
+    while (index < view.length && out.length < 100) {
+      const tag = readVarint(view, index);
+      if (!tag || tag[0] < 8) return parsed;
+      index = tag[1];
+      const field = tag[0] >> 3;
+      const wire = tag[0] & 7;
+      const nextPath = path ? `${path}.${field}` : String(field);
+      if (wire === 0) {
+        const next = readVarint(view, index);
+        if (!next) return parsed;
+        index = next[1];
+        parsed = true;
+      } else if (wire === 1) {
+        if (index + 8 > view.length) return parsed;
+        index += 8;
+        parsed = true;
+      } else if (wire === 5) {
+        if (index + 4 > view.length) return parsed;
+        index += 4;
+        parsed = true;
+      } else if (wire === 2) {
+        const len = readVarint(view, index);
+        if (!len) return parsed;
+        index = len[1];
+        const size = len[0];
+        if (size < 0 || index + size > view.length) return parsed;
+        const slice = view.subarray(index, index + size);
+        index += size;
+        parsed = true;
+        const before = out.length;
+        if (slice.length > 1) walk(slice, nextPath, depth + 1);
+        // A user sentence can start with a byte that looks like a protobuf tag.
+        // Keep the printable text when the nested walk found no string of its own.
+        if (out.length === before) {
+          const text = textIfPrintable(slice);
+          if (text && text.trim()) out.push({ path: nextPath, text: text.trim() });
+        }
+      } else {
+        return parsed;
+      }
+    }
+    return parsed;
+  }
+  walk(bytes, "", 0);
+  return out;
+}
+
+function usableLeaves(leaves) {
+  return leaves.filter((leaf) => leaf.text && !isMetadataText(leaf.text) && leaf.text.length <= 200_000);
+}
+
+// Warm channel: the user turn is its own small packet at 2.9.1.
+// Cold channel: the same text sits in the generate payload at *.72.1.
+function userSlot(leaves) {
+  const usable = usableLeaves(leaves);
+  const direct = usable.filter((leaf) => leaf.path === "2.9.1");
+  if (direct.length) return direct[direct.length - 1].text;
+  const cold = usable.filter((leaf) => leaf.path.endsWith("72.1"));
+  if (cold.length) return cold[cold.length - 1].text;
+  return "";
+}
+
+// The backchannel repeats the visible answer at *.5.2.1. Another copy lives
+// beside it; counting both would double the output tokens.
+function replySlot(leaves) {
+  const usable = usableLeaves(leaves);
+  const preferred = usable.filter((leaf) => leaf.path.endsWith("5.2.1"));
+  const pool = preferred.length
+    ? preferred
+    : usable.filter((leaf) => leaf.text.includes(" ") || leaf.text.length <= 80);
+  if (!pool.length) return "";
+  return pool.reduce((best, leaf) => (leaf.text.length >= best.length ? leaf.text : best), "");
+}
+
 function promptFromEncoded(value) {
   const direct = findGeminiPrompt(value, 0);
   if (direct) return direct;
   for (const piece of embeddedTexts(value)) {
     const found = findGeminiPrompt(piece, 0);
     if (found) return found;
+  }
+  const bytes = decodeBase64(value);
+  if (bytes) {
+    const slot = userSlot(protoLeaves(bytes));
+    if (slot) return slot;
   }
   return "";
 }
@@ -607,19 +708,89 @@ function userTurnText(parsed) {
   return text;
 }
 
+function replyInFrame(payload) {
+  let parsed;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return "";
+  }
+  const state = { best: "" };
+  function visit(node, depth) {
+    if (depth > 8 || node == null) return;
+    if (typeof node === "string") {
+      if (node.length >= 16 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(node)) {
+        const bytes = decodeBase64(node);
+        if (bytes) {
+          const text = replySlot(protoLeaves(bytes));
+          if (text.length > state.best.length) state.best = text;
+        }
+      }
+      return;
+    }
+    if (!Array.isArray(node)) return;
+    if (node[0] === "wrb.fr") {
+      const piece = geminiPayloadText(node[2] && typeof node[2] === "string" ? safeJson(node[2]) : node[2]);
+      if (piece && piece.length > state.best.length) state.best = piece;
+    }
+    for (const item of node) visit(item, depth + 1);
+  }
+  visit(parsed, 0);
+  return state.best;
+}
+
+function mergeSnapshots(parts) {
+  let acc = "";
+  for (const next of parts) {
+    if (!next) continue;
+    if (!acc || next.startsWith(acc)) acc = next;
+    else if (next.length > acc.length && next.includes(acc)) acc = next;
+    else if (!acc.includes(next)) acc += next;
+  }
+  return acc;
+}
+
+// WebChannel backchannel: "<utf16Length>\n<json>". The length counts UTF-16
+// code units, which is the same as a JavaScript string index for these frames.
+// Incomplete trailing frames stay unconsumed so the next chunk can finish them.
+function readGeminiChannel(raw) {
+  const text = String(raw || "");
+  const parts = [];
+  let index = 0;
+  let consumed = 0;
+  while (index < text.length) {
+    const nl = text.indexOf("\n", index);
+    if (nl < 0) break;
+    const lenText = text.slice(index, nl).trim();
+    if (!/^\d+$/.test(lenText)) {
+      index = nl + 1;
+      consumed = index;
+      continue;
+    }
+    const size = Number(lenText);
+    const start = nl + 1;
+    if (!Number.isFinite(size) || size < 0 || start + size > text.length) break;
+    const reply = replyInFrame(text.slice(start, start + size));
+    if (reply) parts.push(reply);
+    index = start + size;
+    consumed = index;
+  }
+  return { text: mergeSnapshots(parts), consumed };
+}
+
 function extractPromptInput(bodyText) {
-  if (!bodyText || typeof bodyText !== "string") return { bytes: 0, recognized: false };
+  if (!bodyText || typeof bodyText !== "string") return { bytes: 0, recognized: false, text: "" };
   const geminiText = geminiPromptText(bodyText);
-  if (geminiText) return { bytes: utf8Length(geminiText), recognized: true };
+  if (geminiText) return { bytes: utf8Length(geminiText), recognized: true, text: geminiText };
   let parsed;
   try {
     parsed = JSON.parse(bodyText);
   } catch {
-    return { bytes: 0, recognized: false };
+    return { bytes: 0, recognized: false, text: "" };
   }
   const text = userTurnText(parsed);
-  if (!text) return { bytes: 0, recognized: false };
-  return { bytes: utf8Length(text), recognized: true };
+  if (!text) return { bytes: 0, recognized: false, text: "" };
+  return { bytes: utf8Length(text), recognized: true, text };
 }
 
 function extractReplyBytes(bytes) {
@@ -646,4 +817,5 @@ export {
   extractPromptInput,
   extractLatestAssistant,
   takeStreamText,
+  readGeminiChannel,
 };

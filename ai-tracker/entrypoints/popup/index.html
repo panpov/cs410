@@ -1,233 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html>
 <head>
   <meta charset="utf-8">
   <style>
-    :root {
-      /* Hamilton Pastel Continental Blue & Buff Palette */
-      --bg: #fbf7f0;
-      --bg-blue: #e6f0fa;
-      --bg-buff: #f5e6cc;
-      --card: #ffffff;
-      --fg: #182840;
-      --muted: #5c6b7c;
-      --line: #dfd5c5;
-      --accent: #1d3c6a;
-      --accent-buff: #c8964b;
-      --bar: #e8decb;
-      --danger: #b84a39;
-    }
+    :root { --bg: #ffffff; --fg: #1c1b1a; --muted: #6b6862; --line: #e6e3de; --accent: #c4552d; --bar: #f0ece6; }
     @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #141c27;
-        --bg-blue: #1d2b3d;
-        --bg-buff: #2b261d;
-        --card: #1b2533;
-        --fg: #f5efe4;
-        --muted: #9aa8b8;
-        --line: #323f52;
-        --accent: #7face8;
-        --accent-buff: #dfc18d;
-        --bar: #283344;
-        --danger: #e07a52;
-      }
+      :root { --bg: #1f1e1c; --fg: #eeebe6; --muted: #a39f97; --line: #3a3835; --accent: #e07a52; --bar: #2c2a27; }
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      width: 340px;
-      background: var(--bg);
-      color: var(--fg);
-      font: 13px/1.42 "Segoe UI", system-ui, -apple-system, sans-serif;
-    }
+    body { margin: 0; width: 300px; background: var(--bg); color: var(--fg);
+           font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
     main { padding: 14px 16px; }
-    .header-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 10px;
-    }
-    h1 {
-      font-family: Georgia, "Times New Roman", serif;
-      font-size: 15px;
-      font-weight: 700;
-      margin: 0;
-      color: var(--accent);
-      letter-spacing: -0.01em;
-    }
-    .tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      background: var(--bg-blue);
-      border: 1px solid var(--line);
-      border-radius: 9px;
-      padding: 3px;
-      margin-bottom: 12px;
-      gap: 3px;
-    }
-    .tab-btn {
-      font: inherit;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 5px 8px;
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      border-radius: 6px;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .tab-btn[aria-selected="true"] {
-      background: var(--bg-buff);
-      color: var(--fg);
-      box-shadow: 0 1px 3px rgba(24, 40, 64, 0.08);
-    }
-    .share {
-      font-size: 32px;
-      font-weight: 700;
-      color: var(--accent);
-      line-height: 1;
-      font-variant-numeric: tabular-nums;
-    }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .share { font-size: 32px; font-weight: 650; color: var(--accent); line-height: 1; }
     .label { color: var(--muted); font-size: 12px; }
-    .meter {
-      height: 8px;
-      background: var(--bar);
-      border-radius: 4px;
-      margin: 8px 0 12px;
-      overflow: hidden;
-    }
-    .meter div {
-      height: 100%;
-      background: linear-gradient(90deg, var(--accent), var(--accent-buff));
-      width: 0;
-      transition: width 0.3s ease;
-    }
+    .meter { height: 8px; background: var(--bar); border-radius: 4px; margin: 8px 0 12px; overflow: hidden; }
+    .meter div { height: 100%; background: var(--accent); width: 0; }
     table { width: 100%; border-collapse: collapse; margin-top: 4px; }
     td { padding: 5px 0; border-top: 1px solid var(--line); }
     td.num { text-align: right; font-variant-numeric: tabular-nums; }
     tr.total td { font-weight: 600; }
-    .small { color: var(--muted); font-size: 11px; margin-top: 8px; }
-    .row { display: flex; gap: 8px; margin-top: 12px; }
-    button {
-      font: inherit;
-      padding: 6px 10px;
-      border: 1px solid var(--line);
-      background: var(--bg-buff);
-      color: var(--fg);
-      border-radius: 7px;
-      cursor: pointer;
-      font-weight: 500;
-    }
-    button:hover { border-color: var(--accent); }
-    button.primary {
-      background: var(--accent);
-      color: #ffffff;
-      border-color: var(--accent);
-      flex: 1;
-    }
-    @media (prefers-color-scheme: dark) {
-      button.primary { color: #141c27; font-weight: 650; }
-    }
-    #perm {
-      display: none;
-      border: 1px solid var(--danger);
-      background: var(--bg-buff);
-      border-radius: 8px;
-      padding: 8px 10px;
-      margin-bottom: 10px;
-      font-size: 12px;
-    }
-    #summary { cursor: pointer; border-radius: 8px; padding: 2px; }
+    .small { color: var(--muted); font-size: 11px; margin-top: 10px; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    button { font: inherit; padding: 5px 10px; border: 1px solid var(--line);
+             background: var(--bar); color: var(--fg); border-radius: 6px; cursor: pointer; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    #perm { display: none; border: 1px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+    #summary { cursor: pointer; border-radius: 8px; }
     #summary:hover { outline: 1px dashed var(--line); }
-
-    /* Interactive Carousel Styles */
-    .carousel-nav {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 8px;
-    }
-    .nav-pills { display: flex; gap: 4px; }
-    .nav-pill {
-      font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 99px;
-      background: var(--card);
-      border: 1px solid var(--line);
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .nav-pill[aria-current="true"] {
-      background: var(--accent);
-      color: #ffffff;
-      border-color: var(--accent);
-    }
-    @media (prefers-color-scheme: dark) {
-      .nav-pill[aria-current="true"] { color: #141c27; font-weight: 650; }
-    }
-    .arrow-btn {
-      padding: 2px 8px;
-      font-size: 12px;
-      background: var(--card);
-    }
-    .stage-box {
-      background: var(--bg-blue);
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      height: 172px;
-      position: relative;
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .stage-badge {
-      position: absolute;
-      top: 8px;
-      left: 10px;
-      background: var(--bg-buff);
-      border: 1px solid var(--line);
-      border-radius: 99px;
-      padding: 2px 8px;
-      font-size: 10.5px;
-      font-weight: 650;
-      color: var(--fg);
-    }
-    .buff-cards {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      margin-top: 8px;
-    }
-    .buff-card {
-      background: var(--bg-buff);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 7px 9px;
-    }
-    .buff-card.full { grid-column: span 2; }
-    .buff-card .k {
-      font-size: 10.5px;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .buff-card .v {
-      font-size: 13.5px;
-      font-weight: 700;
-      margin-top: 2px;
-      font-variant-numeric: tabular-nums;
-    }
-    .caution-banner {
-      margin-top: 7px;
-      padding: 6px 9px;
-      border-radius: 7px;
-      font-size: 11px;
-      background: var(--card);
-      border-left: 3px solid var(--accent-buff);
-      color: var(--fg);
-    }
   </style>
 </head>
 <body>
@@ -237,54 +36,20 @@
     <button id="grant">Grant access</button>
   </div>
 
-  <div class="header-bar">
-    <h1>AI Chatbot Footprint</h1>
+  <div id="summary" role="button" tabindex="0" title="Open detailed stats">
+    <h1>AI chatbot traffic</h1>
+    <div class="share" id="share">–</div>
+    <div class="label">of your web traffic (sent + received) went to AI chatbots</div>
+    <div class="meter"><div id="meter"></div></div>
+
+    <table>
+      <tbody id="rows"></tbody>
+    </table>
+
+    <div class="small" id="ratio"></div>
+    <div class="small" id="since"></div>
+    <div class="small">Open the full report for per-chatbot charts and energy / water / CO₂ estimates.</div>
   </div>
-
-  <div class="tabs" role="tablist" aria-label="Popup views">
-    <button type="button" class="tab-btn" id="tabBtnStats" role="tab" aria-selected="true">Usage Stats</button>
-    <button type="button" class="tab-btn" id="tabBtnVisuals" role="tab" aria-selected="false">Impact Visuals</button>
-  </div>
-
-  <!-- TAB 1: Raw Usage Statistics -->
-  <section id="tab-stats" role="tabpanel">
-    <div id="summary" role="button" tabindex="0" title="Open detailed stats">
-      <div class="share" id="share">–</div>
-      <div class="label">of your web traffic (sent + received) went to AI chatbots</div>
-      <div class="meter"><div id="meter"></div></div>
-
-      <table>
-        <tbody id="rows"></tbody>
-      </table>
-
-      <div class="small" id="ratio"></div>
-      <div class="small" id="since"></div>
-      <div class="small">Open the full report for per-chatbot charts and energy / water / CO₂ estimates.</div>
-    </div>
-  </section>
-
-  <!-- TAB 2: Micro-Scale Interactive Screens -->
-  <section id="tab-interactive" role="tabpanel" hidden>
-    <div class="carousel-nav">
-      <button type="button" class="arrow-btn" id="prevScreen" title="Previous screen">◀</button>
-      <button type="button" id="devTestBtn" style="opacity: 0.1; cursor: pointer; border: none; background: transparent;">🛠</button>
-      <div class="nav-pills">
-        <button type="button" class="nav-pill" data-screen="0" aria-current="true">1. Forest</button>
-        <button type="button" class="nav-pill" data-screen="1" aria-current="false">2. Pulse</button>
-        <button type="button" class="nav-pill" data-screen="2" aria-current="false">3. Tokens</button>
-      </div>
-      <button type="button" class="arrow-btn" id="nextScreen" title="Next screen">▶</button>
-    </div>
-
-    <div class="stage-box" id="microStage">
-      <span class="stage-badge" id="stageBadge">Healthy</span>
-      <svg id="microSvg" width="306" height="172" viewBox="0 0 306 172"></svg>
-    </div>
-
-    <div class="buff-cards" id="microCards"></div>
-    <div class="caution-banner" id="microCaution"></div>
-  </section>
-
   <div class="row">
     <button class="primary" id="open">Open detailed stats</button>
     <button id="reset">Reset counts</button>

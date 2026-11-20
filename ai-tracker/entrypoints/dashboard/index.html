@@ -12,7 +12,7 @@
     <header class="top">
       <div>
         <p class="eyebrow">Campus network · sharing is optional</p>
-        <h1>AI traffic & footprint</h1>
+        <h1>AI Traffic &amp; Environmental Footprint</h1>
         <div class="sub" id="since"></div>
       </div>
       <div class="actions">
@@ -26,6 +26,91 @@
       <div class="banner-copy">
         <strong>What this session is costing the planet</strong>
         <p>Traffic share is measured. Energy, water, carbon, and tokens are estimates — so you can see the footprint hiding behind a chat box.</p>
+      </div>
+    </section>
+
+    <!-- MACRO-SCALE INTERACTIVE VISUALIZATION STUDIO -->
+    <section class="card studio-card" id="interactiveStudio">
+      <div class="studio-header">
+        <div>
+          <p class="eyebrow" style="margin-bottom:4px">Interactive Footprint Studio</p>
+          <h2 style="margin:0">Visualizing Your AI Habits</h2>
+        </div>
+
+        <!-- Screen Switcher Tabs -->
+        <div class="seg" id="studioTabs" role="tablist" aria-label="Interactive visualization screens">
+          <button type="button" data-screen="ecosystem" role="tab" aria-pressed="true">1. Campus Ecosystem</button>
+          <button type="button" data-screen="pulse" role="tab" aria-pressed="false">2. Temporal Pulse</button>
+          <button type="button" data-screen="tokens" role="tab" aria-pressed="false">3. Token Physics</button>
+        </div>
+      </div>
+
+      <!-- Developer / Demo Simulation Bar -->
+      <div class="sim-bar">
+        <span class="sim-label">🛠 Preview State:</span>
+        <div class="seg sim-seg" id="simSeg">
+          <button type="button" data-sim="live" aria-pressed="true">Live Data</button>
+          <button type="button" data-sim="thriving" aria-pressed="false">Thriving (0.8 Wh)</button>
+          <button type="button" data-sim="healthy" aria-pressed="false">Healthy (2.4 Wh)</button>
+          <button type="button" data-sim="stressed" aria-pressed="false">Stressed (4.2 Wh)</button>
+          <button type="button" data-sim="withering" aria-pressed="false">Withering (6.8 Wh)</button>
+          <button type="button" data-sim="barren" aria-pressed="false">Barren / Burnout (12 Wh)</button>
+        </div>
+      </div>
+
+      <!-- SCREEN 1: Environmental Ecosystem Diorama -->
+      <div class="studio-pane" id="pane-ecosystem">
+        <div class="studio-BannerRow">
+          <div class="studio-status" id="ecoStatusBadge">Thriving Ecosystem</div>
+          <div class="seg" id="ecoFocusSeg">
+            <button type="button" data-focus="all" aria-pressed="true">Full Diorama</button>
+            <button type="button" data-focus="forestry" aria-pressed="false">Forestry &amp; Sapling</button>
+            <button type="button" data-focus="car" aria-pressed="false">Car Miles</button>
+            <button type="button" data-focus="phone" aria-pressed="false">Phone &amp; Water</button>
+          </div>
+        </div>
+        <div class="diorama-stage" id="ecoStage">
+          <svg id="ecoSvg" viewBox="0 0 960 340" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div class="studio-metrics" id="ecoMetrics"></div>
+        <div class="studio-caution" id="ecoCaution"></div>
+      </div>
+
+      <!-- SCREEN 2: Temporal Pulse (24-Hour Dial + Wave Stream) -->
+      <div class="studio-pane" id="pane-pulse" hidden>
+        <div class="studio-BannerRow">
+          <div class="studio-status" id="pulsePersonaBadge">Persona: Mindful Planner</div>
+          <span class="sub" id="pulseSummaryText">24-hour query cadence &amp; sleep-hour impact</span>
+        </div>
+        <div class="pulse-grid">
+          <div class="pulse-dial-box" id="pulseDialBox">
+            <svg id="pulseDialSvg" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div class="pulse-wave-box" id="pulseWaveBox">
+            <svg id="pulseWaveSvg" viewBox="0 0 540 320" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+        </div>
+        <div class="studio-metrics" id="pulseMetrics"></div>
+        <div class="studio-caution" id="pulseCaution"></div>
+      </div>
+
+      <!-- SCREEN 3: AI Diet & Token Economy (Matter.js 2D Physics) -->
+      <div class="studio-pane" id="pane-tokens" hidden>
+        <div class="studio-BannerRow">
+          <div class="studio-status" id="tokenLoadBadge">Cognitive Load: Light</div>
+          <div class="actions">
+            <button type="button" id="dropBurstBtn">+ Drop Reasoning Burst</button>
+            <button type="button" id="restackTokensBtn">Re-drop Tokens</button>
+          </div>
+        </div>
+        <div class="physics-grid">
+          <div class="physics-canvas-wrap" id="physicsWrap">
+            <canvas id="tokenCanvas" width="560" height="320"></canvas>
+            <div class="physics-hint">Drag blocks with your mouse · Each block = ~250 tokens</div>
+          </div>
+          <div class="physics-side" id="tokenLiteraryBox"></div>
+        </div>
+        <div class="studio-caution" id="tokenCaution"></div>
       </div>
     </section>
 
@@ -172,8 +257,8 @@
     <section class="card share-box">
       <h2 style="margin-top:0">Share anonymous totals</h2>
       <p class="sub" style="margin-top:0">
-        Sends one JSON record of AI totals (bytes sent and received, prompts, token estimates,
-        energy, water, carbon, and hourly/daily totals). A later send from this browser replaces the previous one. After the first
+        Sends one JSON record of aggregate counts (bytes sent and received, requests, prompts,
+        token estimates, and hourly/daily totals) plus a random install id. After the first
         successful send, the extension uploads once a day automatically until you stop.
         No page URLs, prompt text, or account info.
       </p>

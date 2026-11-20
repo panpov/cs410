@@ -183,6 +183,25 @@
     .test-btn:hover {
       opacity: 1;
     }
+
+    /* Legend & Bucket Capacity Note */
+    #tokenLegendRow {
+      display: none;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .leg-item { display: flex; align-items: center; gap: 4px; }
+    #tokenCapacityNote {
+      display: none;
+      text-align: center;
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-bottom: 7px;
+    }
+
     .stage-box {
       background: var(--bg-blue);
       border: 1px solid var(--line);
@@ -205,6 +224,7 @@
       font-size: 10.5px;
       font-weight: 650;
       color: var(--fg);
+      z-index: 2;
     }
     .buff-cards {
       display: grid;
@@ -279,17 +299,33 @@
   <section id="tab-interactive" role="tabpanel" hidden>
     <div class="carousel-nav">
       <button type="button" class="arrow-btn" id="prevScreen" title="Previous screen">◀</button>
-      
-      <!-- Developer Test Trigger (Cycles through the 5 animation states) -->
+
+      <!-- Developer Test Trigger (Cycles through the animation states) -->
       <button type="button" class="test-btn" id="devTestBtn" title="Test Animation States">🛠</button>
 
       <div class="nav-pills">
-        <button type="button" class="nav-pill" data-screen="0" aria-current="true">1. Forest</button>
-        <button type="button" class="nav-pill" data-screen="1" aria-current="false">2. Pulse</button>
-        <button type="button" class="nav-pill" data-screen="2" aria-current="false">3. Tokens</button>
+        <button type="button" class="nav-pill" data-screen="ecosystem" aria-current="true">Campus</button>
+        <button type="button" class="nav-pill" data-screen="pulse" aria-current="false">Pulse</button>
+        <button type="button" class="nav-pill" data-screen="tokens" aria-current="false">Tokens</button>
       </div>
       <button type="button" class="arrow-btn" id="nextScreen" title="Next screen">▶</button>
     </div>
+
+    <!-- Legend -->
+    <div id="tokenLegendRow">
+      <div class="leg-item">
+        <svg width="10" height="10"><rect width="10" height="10" rx="2" fill="#0f9d76"/></svg> ChatGPT
+      </div>
+      <div class="leg-item">
+        <svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#4b8bf5"/></svg> Gemini
+      </div>
+      <div class="leg-item">
+        <svg width="10" height="10"><polygon points="5,0 10,10 0,10" fill="#d97757"/></svg> Claude
+      </div>
+    </div>
+
+    <!-- Bucket Max Capacity Note (Tokens Screen) -->
+    <div id="tokenCapacityNote"></div>
 
     <div class="stage-box" id="microStage">
       <span class="stage-badge" id="stageBadge">Healthy</span>

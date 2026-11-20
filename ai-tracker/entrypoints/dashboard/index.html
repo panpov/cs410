@@ -39,9 +39,9 @@
 
         <!-- Screen Switcher Tabs -->
         <div class="seg" id="studioTabs" role="tablist" aria-label="Interactive visualization screens">
-          <button type="button" data-screen="ecosystem" role="tab" aria-pressed="true">1. Campus Ecosystem</button>
-          <button type="button" data-screen="pulse" role="tab" aria-pressed="false">2. Temporal Pulse</button>
-          <button type="button" data-screen="tokens" role="tab" aria-pressed="false">3. Token Physics</button>
+          <button type="button" data-screen="ecosystem" role="tab" aria-pressed="true">Campus Ecosystem</button>
+          <button type="button" data-screen="pulse" role="tab" aria-pressed="false">Temporal Pulse</button>
+          <button type="button" data-screen="tokens" role="tab" aria-pressed="false">Token Economy</button>
         </div>
       </div>
 
@@ -50,11 +50,11 @@
         <span class="sim-label">🛠 Preview State:</span>
         <div class="seg sim-seg" id="simSeg">
           <button type="button" data-sim="live" aria-pressed="true">Live Data</button>
-          <button type="button" data-sim="thriving" aria-pressed="false">Thriving (0.8 Wh)</button>
-          <button type="button" data-sim="healthy" aria-pressed="false">Healthy (2.4 Wh)</button>
-          <button type="button" data-sim="stressed" aria-pressed="false">Stressed (4.2 Wh)</button>
-          <button type="button" data-sim="withering" aria-pressed="false">Withering (6.8 Wh)</button>
-          <button type="button" data-sim="barren" aria-pressed="false">Barren / Burnout (12 Wh)</button>
+          <button type="button" data-sim="thriving" aria-pressed="false">1. Thriving</button>
+          <button type="button" data-sim="healthy" aria-pressed="false">2. Healthy</button>
+          <button type="button" data-sim="stressed" aria-pressed="false">3. Stressed</button>
+          <button type="button" data-sim="withering" aria-pressed="false">4. Withering</button>
+          <button type="button" data-sim="barren" aria-pressed="false">5. Barren</button>
         </div>
       </div>
 
@@ -70,7 +70,7 @@
           </div>
         </div>
         <div class="diorama-stage" id="ecoStage">
-          <svg id="ecoSvg" viewBox="0 0 960 340" preserveAspectRatio="xMidYMid meet"></svg>
+          <svg id="ecoSvg" viewBox="0 0 960 360" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
         <div class="studio-metrics" id="ecoMetrics"></div>
         <div class="studio-caution" id="ecoCaution"></div>
@@ -79,8 +79,12 @@
       <!-- SCREEN 2: Temporal Pulse (24-Hour Dial + Wave Stream) -->
       <div class="studio-pane" id="pane-pulse" hidden>
         <div class="studio-BannerRow">
-          <div class="studio-status" id="pulsePersonaBadge">Persona: Mindful Planner</div>
-          <span class="sub" id="pulseSummaryText">24-hour query cadence &amp; sleep-hour impact</span>
+          <div class="studio-status" id="pulsePersonaBadge">Persona: Mindful Day Planner</div>
+          <div class="shape-legend" id="pulseLegend">
+            <span><i class="leg-sq" style="background:#0f9d76"></i>ChatGPT</span>
+            <span><i class="leg-ci" style="background:#4b8bf5"></i>Gemini</span>
+            <span><i class="leg-tr" style="border-bottom-color:#d97757"></i>Claude</span>
+          </div>
         </div>
         <div class="pulse-grid">
           <div class="pulse-dial-box" id="pulseDialBox">
@@ -98,6 +102,11 @@
       <div class="studio-pane" id="pane-tokens" hidden>
         <div class="studio-BannerRow">
           <div class="studio-status" id="tokenLoadBadge">Cognitive Load: Light</div>
+          <div class="shape-legend" id="tokenShapeLegend">
+            <span><i class="leg-sq" style="background:#0f9d76"></i>ChatGPT (Square)</span>
+            <span><i class="leg-ci" style="background:#4b8bf5"></i>Gemini (Circle)</span>
+            <span><i class="leg-tr" style="border-bottom-color:#d97757"></i>Claude (Triangle)</span>
+          </div>
           <div class="actions">
             <button type="button" id="dropBurstBtn">+ Drop Reasoning Burst</button>
             <button type="button" id="restackTokensBtn">Re-drop Tokens</button>
@@ -105,8 +114,8 @@
         </div>
         <div class="physics-grid">
           <div class="physics-canvas-wrap" id="physicsWrap">
-            <canvas id="tokenCanvas" width="560" height="320"></canvas>
-            <div class="physics-hint">Drag blocks with your mouse · Each block = ~250 tokens</div>
+            <canvas id="tokenCanvas" width="580" height="350"></canvas>
+            <div class="physics-hint" id="tokenPhysicsNote">Drag blocks with your mouse · Bucket holds up to 180 blocks</div>
           </div>
           <div class="physics-side" id="tokenLiteraryBox"></div>
         </div>

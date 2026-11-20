@@ -26,9 +26,6 @@ let testOverrideIndex = 0;
 
 const SIM_ORDER = ["live", "thriving", "healthy", "stressed", "withering", "barren"];
 
-// Bucket capacity = 25 cols * 15 rows = 375 blocks @ 2,000 tok/block => 750,000 tok = 100% full
-// Presets step: 0% (Thriving) -> 25% (Healthy) -> 50% (Stressed) -> 100% (Withering) -> >100% (Barren, 375 blocks)
-// Each non-empty state highlights a different most-used chatbot
 const SIM_PRESETS = {
   thriving: {
     label: "Thriving",
@@ -46,27 +43,24 @@ const SIM_PRESETS = {
     co2g: 0.95,
     prompts: 8,
     lateNightShare: 10,
-    // 188,000 tok / 2,000 = 94 blocks (~25% of 375); Gemini is highest
     tokens: { chatgpt: 48000, gemini: 92000, claude: 48000 },
   },
   stressed: {
     label: "Stressed",
     wh: 12.0,
-    waterMl: 11.5,
+    waterMl: 36.0,
     co2g: 4.70,
     prompts: 35,
     lateNightShare: 20,
-    // 376,000 tok / 2,000 = 188 blocks (~50% of 375); Claude is highest
     tokens: { chatgpt: 98000, gemini: 98000, claude: 180000 },
   },
   withering: {
     label: "Withering",
     wh: 28.0,
-    waterMl: 25.8,
+    waterMl: 82.0,
     co2g: 10.90,
     prompts: 80,
     lateNightShare: 32,
-    // 750,000 tok / 2,000 = 375 blocks (100% of 375); ChatGPT is highest
     tokens: { chatgpt: 350000, gemini: 200000, claude: 200000 },
   },
   barren: {
@@ -76,10 +70,18 @@ const SIM_PRESETS = {
     co2g: 67.55,
     prompts: 500,
     lateNightShare: 54,
-    // 1,500,000 tok (over 100% capacity; capped at same 375 blocks); Gemini is highest
     tokens: { chatgpt: 400000, gemini: 700000, claude: 400000 },
   },
 };
+
+function parseHourFromKey(key, fallbackLabel) {
+  if (typeof key === "string" && key.includes("T")) {
+    const parsed = parseInt(key.split("T")[1], 10);
+    if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 23) return parsed;
+  }
+  const fromLabel = parseInt(fallbackLabel, 10);
+  return !Number.isNaN(fromLabel) && fromLabel >= 0 && fromLabel <= 23 ? fromLabel : 0;
+}
 
 function row(label, bucket, cls = "") {
   const tr = document.createElement("tr");
@@ -347,8 +349,7 @@ function renderMicroPulse(svg, stats) {
   } else {
     const hoursData = lastHours(stats, 24);
     for (const raw of hoursData) {
-      const dt = new Date(raw.key.replace("T", ":00:00"));
-      const hr = Number.isNaN(dt.getHours()) ? parseInt(raw.label, 10) || 0 : dt.getHours();
+      const hr = parseHourFromKey(raw.key, raw.label);
 
       let count = 0;
       let maxBot = null;
@@ -505,15 +506,14 @@ function renderMicroTokens(svg, stats) {
     }
   }
 
-  // 25 columns across the bucket width * 15 stacked rows up to the top fill line = 375 blocks
   const cols = 25;
   const rows = 15;
   const bucketCapacity = cols * rows; // 375 blocks
   const size = 6.2;
   const gap = 1.1;
-  const step = size + gap; // 7.3px (25 * 7.3 - 1.1 = 181.4px wide)
+  const step = size + gap;
 
-  const tokensPerBlock = 2000; // 375 * 2,000 = 750,000 tok (750.0k) = 100% full
+  const tokensPerBlock = 2000;
   const rawBlocksNeeded = totalTok > 0 ? Math.ceil(totalTok / tokensPerBlock) : 0;
   const isSliced = rawBlocksNeeded > bucketCapacity;
 
@@ -552,7 +552,7 @@ function renderMicroTokens(svg, stats) {
     .attr("stroke-dasharray", "3,3");
 
   const startX = 18;
-  const bottomY = 134; // 134 - (14 * 7.3) = 31.8 -> fills all 15 rows right to the top
+  const bottomY = 134;
 
   const drawShape = (el, d) => {
     if (d.bot === "gemini") {

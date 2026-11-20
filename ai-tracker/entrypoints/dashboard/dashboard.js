@@ -27,7 +27,6 @@ import { submissionBody, databaseUrl } from '@/utils/share.js';
 const Matter = MatterPkg.default ?? MatterPkg;
 const api = browser;
 
-// Cross-version helper for animejs (supports both v3 default export & v4 .animate)
 function runAnime(targets, props) {
   try {
     if (typeof animePkg.animate === "function") {
@@ -41,6 +40,15 @@ function runAnime(targets, props) {
   return null;
 }
 
+function parseHourFromKey(key, fallbackLabel) {
+  if (typeof key === "string" && key.includes("T")) {
+    const parsed = parseInt(key.split("T")[1], 10);
+    if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 23) return parsed;
+  }
+  const fromLabel = parseInt(fallbackLabel, 10);
+  return !Number.isNaN(fromLabel) && fromLabel >= 0 && fromLabel <= 23 ? fromLabel : 0;
+}
+
 const state = {
   stats: null,
   scenario: "typical",
@@ -49,19 +57,52 @@ const state = {
   hidden: { chatgpt: false, gemini: false, claude: false, other: true },
   isolate: null,
   hovering: false,
-  // Interactive Studio state
   studioScreen: "ecosystem", // "ecosystem" | "pulse" | "tokens"
   simPreset: "live",         // "live" | "thriving" | "healthy" | "stressed" | "withering" | "barren"
   ecoFocus: "all",           // "all" | "forestry" | "car" | "phone"
 };
 
-// Preset overrides so users/developers can test all 5 animation states anytime
 const SIM_PRESETS = {
-  thriving: { wh: 0.8, waterMl: 0.9, co2g: 0.31, prompts: 3, lateNightShare: 4, tokens: { chatgpt: 650, gemini: 420, claude: 350 } },
-  healthy:  { wh: 2.4, waterMl: 2.6, co2g: 0.95, prompts: 8, lateNightShare: 10, tokens: { chatgpt: 1800, gemini: 1200, claude: 900 } },
-  stressed: { wh: 4.2, waterMl: 18.0, co2g: 1.65, prompts: 14, lateNightShare: 20, tokens: { chatgpt: 4200, gemini: 2500, claude: 3100 } },
-  withering:{ wh: 6.8, waterMl: 48.0, co2g: 2.70, prompts: 23, lateNightShare: 32, tokens: { chatgpt: 8400, gemini: 4100, claude: 6200 } },
-  barren:   { wh: 12.0, waterMl: 110.0, co2g: 4.80, prompts: 40, lateNightShare: 54, tokens: { chatgpt: 16500, gemini: 9200, claude: 14800 } },
+  thriving: {
+    label: "1. Thriving",
+    wh: 0.8,
+    waterMl: 0.9,
+    co2g: 0.31,
+    prompts: 3,
+    tokens: { chatgpt: 0, gemini: 0, claude: 0 },
+  },
+  healthy: {
+    label: "2. Healthy",
+    wh: 2.4,
+    waterMl: 2.6,
+    co2g: 0.95,
+    prompts: 8,
+    tokens: { chatgpt: 48000, gemini: 92000, claude: 48000 },
+  },
+  stressed: {
+    label: "3. Stressed",
+    wh: 12.0,
+    waterMl: 36.0,
+    co2g: 4.70,
+    prompts: 35,
+    tokens: { chatgpt: 98000, gemini: 98000, claude: 180000 },
+  },
+  withering: {
+    label: "4. Withering",
+    wh: 28.0,
+    waterMl: 82.0,
+    co2g: 10.90,
+    prompts: 80,
+    tokens: { chatgpt: 350000, gemini: 200000, claude: 200000 },
+  },
+  barren: {
+    label: "5. Barren",
+    wh: 175.0,
+    waterMl: 150.0,
+    co2g: 67.55,
+    prompts: 500,
+    tokens: { chatgpt: 400000, gemini: 700000, claude: 400000 },
+  },
 };
 
 function getStudioImpact(stats) {
@@ -99,7 +140,6 @@ function getSaplingProfile(wh) {
       droop: 0,
       fallen: 0,
       stumps: 0,
-      waterRatio: 0.92,
       mood: "happy",
       caution: "Campus forest is thriving! Your AI queries are well within a sustainable daily footprint.",
     };
@@ -117,12 +157,11 @@ function getSaplingProfile(wh) {
       droop: 4,
       fallen: 1,
       stumps: 2,
-      waterRatio: 0.78,
       mood: "calm",
       caution: "Healthy balance. Combining follow-up questions into single prompts saves compute and cooling water.",
     };
   }
-  if (wh <= 5.0) {
+  if (wh <= 15.0) {
     return {
       stage: "Stressed",
       skyTop: "#d7dee6",
@@ -135,12 +174,11 @@ function getSaplingProfile(wh) {
       droop: 11,
       fallen: 4,
       stumps: 5,
-      waterRatio: 0.55,
       mood: "worried",
       caution: "Noticeable resource strain: leaves are yellowing and campus forestry offset demand is climbing.",
     };
   }
-  if (wh <= 8.0) {
+  if (wh <= 35.0) {
     return {
       stage: "Withering",
       skyTop: "#c5ccd3",
@@ -153,7 +191,6 @@ function getSaplingProfile(wh) {
       droop: 19,
       fallen: 7,
       stumps: 9,
-      waterRatio: 0.32,
       mood: "sad",
       caution: "High environmental cost: data-center evaporative cooling and power draw are withering the grove.",
     };
@@ -170,7 +207,6 @@ function getSaplingProfile(wh) {
     droop: 26,
     fallen: 10,
     stumps: 12,
-    waterRatio: 0.12,
     mood: "crying",
     caution: "Overuse warning: heavy AI footprint has stripped the sapling bare and depleted the cooling reservoir.",
   };
@@ -187,7 +223,6 @@ function renderEcosystemDiorama(stats) {
   const svg = d3.select("#ecoSvg");
   svg.selectAll("*").remove();
 
-  // Gradient Definitions
   const defs = svg.append("defs");
   const skyGrad = defs.append("linearGradient")
     .attr("id", "skyGrad").attr("x1", "0%").attr("y1", "0%").attr("x2", "0%").attr("y2", "100%");
@@ -195,129 +230,157 @@ function renderEcosystemDiorama(stats) {
   skyGrad.append("stop").attr("offset", "100%").attr("stop-color", prof.skyBot);
 
   // Sky Background
-  svg.append("rect").attr("width", 960).attr("height", 340).attr("fill", "url(#skyGrad)");
+  svg.append("rect").attr("width", 960).attr("height", 360).attr("fill", "url(#skyGrad)");
 
   // Sun / Overcast disc
   svg.append("circle")
-    .attr("cx", 120)
-    .attr("cy", 68)
-    .attr("r", 34)
+    .attr("cx", 110)
+    .attr("cy", 62)
+    .attr("r", 32)
     .attr("fill", prof.stage === "Barren" ? "#d8dce0" : "#f5e6cc")
     .attr("opacity", 0.9);
 
-  // Back Campus Forestry Hills
+  // Back Forestry Hill shaped high enough so every tree base sits solidly inside it
   svg.append("path")
-    .attr("d", "M 0,220 Q 240,145 520,210 T 960,195 L 960,340 L 0,340 Z")
+    .attr("d", "M 0,198 Q 180,178 380,202 Q 660,218 960,188 L 960,360 L 0,360 Z")
     .attr("fill", prof.hillBack);
 
   // Foreground Buff Terrarium Hill
   svg.append("path")
-    .attr("d", "M 0,255 Q 320,210 640,250 T 960,240 L 960,340 L 0,340 Z")
+    .attr("d", "M 0,256 Q 320,224 640,254 T 960,244 L 960,360 L 0,360 Z")
     .attr("fill", prof.hillFront);
 
-  // ---- 1. Campus Forestry Grove (12 trees that turn into stumps) -----------
+  // ---- 1. Campus Forestry Grove (12 trees rooted firmly on the hill) ------
   const forestOp = state.ecoFocus === "all" || state.ecoFocus === "forestry" ? 1 : 0.25;
   const forestG = svg.append("g").attr("opacity", forestOp);
 
   const treeX = [55, 105, 155, 205, 255, 305, 625, 675, 725, 775, 825, 880];
   treeX.forEach((x, idx) => {
-    const y = idx < 6 ? 215 - Math.sin(idx * 0.6) * 18 : 225 - Math.cos(idx * 0.6) * 14;
+    // Seated ~18px lower so trunks & stumps embed cleanly into the green hill
+    const y = idx < 6
+      ? 224 - Math.sin((x / 960) * Math.PI) * 10
+      : 230 - Math.cos(((960 - x) / 400) * Math.PI * 0.5) * 10;
     const isStump = idx < prof.stumps;
     const tg = forestG.append("g").attr("transform", `translate(${x}, ${y})`);
 
     if (isStump) {
-      // Logged tree stump in Buff/Brown
       tg.append("rect").attr("x", -6).attr("y", -10).attr("width", 12).attr("height", 12).attr("rx", 2).attr("fill", "#8c6239");
       tg.append("ellipse").attr("cx", 0).attr("cy", -10).attr("rx", 6).attr("ry", 2.5).attr("fill", "#f5e6cc");
     } else {
-      // Standing pine/deciduous campus tree
       tg.append("rect").attr("x", -3.5).attr("y", -14).attr("width", 7).attr("height", 16).attr("fill", "#7c5836");
       tg.append("path")
-        .attr("d", "M 0,-52 L -18,-12 L 18,-12 Z")
+        .attr("d", "M 0,-50 L -17,-12 L 17,-12 Z")
         .attr("fill", prof.canopy)
         .attr("opacity", 0.9);
       tg.append("path")
-        .attr("d", "M 0,-66 L -14,-32 L 14,-32 Z")
+        .attr("d", "M 0,-64 L -13,-31 L 13,-31 Z")
         .attr("fill", prof.canopy);
     }
   });
 
-  // ---- 2. Data Center Water Cooling Basin (Right side) ---------------------
-  const waterOp = state.ecoFocus === "all" || state.ecoFocus === "phone" ? 1 : 0.25;
-  const basinG = svg.append("g").attr("transform", "translate(700, 252)").attr("opacity", waterOp);
-
-  basinG.append("rect")
-    .attr("x", 0).attr("y", 0).attr("width", 210).attr("height", 56).attr("rx", 10)
-    .attr("fill", "#d8cfc2").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
-
-  const waterHeight = Math.round(48 * prof.waterRatio);
-  basinG.append("rect")
-    .attr("class", "water-level")
-    .attr("x", 4)
-    .attr("y", 52 - waterHeight)
-    .attr("width", 202)
-    .attr("height", waterHeight)
-    .attr("rx", 7)
-    .attr("fill", "#4b8bf5")
-    .attr("opacity", 0.82);
-
-  basinG.append("text")
-    .attr("x", 105).attr("y", 32).attr("text-anchor", "middle")
-    .attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
-    .text(`Cooling Basin · ${fmtWater(impact.waterMl)}`);
-
-  // Smartphone battery icons on the left
-  const phoneG = svg.append("g").attr("transform", "translate(42, 254)").attr("opacity", waterOp);
-  const chargeCount = Math.min(6, Math.max(1, Math.ceil(eq.phoneCharges)));
-  for (let i = 0; i < 6; i++) {
-    const px = i * 34;
-    const active = i < chargeCount && impact.wh > 0;
-    phoneG.append("rect")
-      .attr("x", px).attr("y", 0).attr("width", 24).attr("height", 42).attr("rx", 4)
-      .attr("fill", "#fbf7f0").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
-    phoneG.append("rect")
-      .attr("x", px + 4).attr("y", active ? 8 : 30)
-      .attr("width", 16).attr("height", active ? 28 : 6).attr("rx", 2)
-      .attr("fill", active ? "#c8964b" : "#cfdceb");
-  }
-  phoneG.append("text")
-    .attr("x", 0).attr("y", 56).attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
-    .text(`${eq.phoneCharges.toFixed(2)} smartphone charges`);
-
-  // ---- 3. EV Car Miles Track across the Midground --------------------------
+  // ---- 2. EV Car Miles Track across the Midground --------------------------
   const carOp = state.ecoFocus === "all" || state.ecoFocus === "car" ? 1 : 0.25;
   const roadG = svg.append("g").attr("opacity", carOp);
+  const roadStartX = 70;
+  const roadEndX = 870;
+  const roadMaxTravel = roadEndX - roadStartX - 38;
+
   roadG.append("line")
-    .attr("x1", 60).attr("y1", 242).attr("x2", 900).attr("y2", 242)
+    .attr("x1", roadStartX).attr("y1", 238).attr("x2", roadEndX).attr("y2", 238)
     .attr("stroke", "#8c7a66").attr("stroke-width", 3).attr("stroke-dasharray", "8,6");
 
-  const carGroup = roadG.append("g").attr("id", "ecoCarAvatar").attr("transform", "translate(90, 224)");
+  const carGroup = roadG.append("g").attr("id", "ecoCarAvatar").attr("transform", `translate(${roadStartX}, 220)`);
   carGroup.append("rect").attr("x", 0).attr("y", 4).attr("width", 38).attr("height", 12).attr("rx", 4).attr("fill", "#1d3c6a");
   carGroup.append("path").attr("d", "M 6,4 L 12,-4 L 28,-4 L 33,4 Z").attr("fill", "#4b8bf5");
   carGroup.append("circle").attr("cx", 9).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
   carGroup.append("circle").attr("cx", 29).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
 
-  const travelDist = Math.min(720, Math.max(0, Math.round(eq.carMeters * 2.5)));
-  if (travelDist > 2 && carGroup.node()) {
+  const travelRatio = Math.min(1, Math.max(0, impact.co2g / 65));
+  const travelDist = Math.round(travelRatio * roadMaxTravel);
+  if (travelDist > 0 && carGroup.node()) {
     runAnime(carGroup.node(), {
-      translateX: [90, 90 + travelDist],
-      translateY: [224, 224],
-      duration: 1800,
+      translateX: [roadStartX, roadStartX + travelDist],
+      translateY: [220, 220],
+      duration: 1600,
       easing: "easeOutCubic",
     });
   }
 
+  // ---- 3. Segmented Smartphone Batteries & Cooling Reservoir ----------------
+  const waterOp = state.ecoFocus === "all" || state.ecoFocus === "phone" ? 1 : 0.25;
+
+  // Smartphone Batteries (no redundant text beneath them)
+  const phoneG = svg.append("g").attr("transform", "translate(42, 282)").attr("opacity", waterOp);
+  const totalCharges = Math.max(0, eq.phoneCharges);
+  const fullBatteries = Math.floor(totalCharges);
+  const partialFraction = totalCharges - fullBatteries;
+  const partialBars = partialFraction > 0 ? Math.max(1, Math.min(4, Math.ceil(partialFraction * 4))) : 0;
+
+  for (let i = 0; i < 6; i++) {
+    const px = i * 34;
+    phoneG.append("rect")
+      .attr("x", px + 8).attr("y", -3).attr("width", 8).attr("height", 3).attr("rx", 1)
+      .attr("fill", "#1d3c6a");
+    phoneG.append("rect")
+      .attr("x", px).attr("y", 0).attr("width", 24).attr("height", 44).attr("rx", 4)
+      .attr("fill", "#fbf7f0").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
+
+    let activeBars = 0;
+    if (i < fullBatteries) activeBars = 4;
+    else if (i === fullBatteries) activeBars = partialBars;
+
+    for (let b = 0; b < 4; b++) {
+      const filled = b < activeBars;
+      const barY = 33 - b * 8.5;
+      phoneG.append("rect")
+        .attr("x", px + 3.5)
+        .attr("y", barY)
+        .attr("width", 17)
+        .attr("height", 6)
+        .attr("rx", 1.2)
+        .attr("fill", filled ? "#2f9e44" : "#e2e8f0");
+    }
+  }
+
+  // Cooling Basin (shows water REMAINING in a 150 mL reservoir)
+  const reservoirMaxMl = 150;
+  const waterDrawnMl = Math.max(0, impact.waterMl);
+  const waterRemainingMl = Math.max(0, reservoirMaxMl - waterDrawnMl);
+  const remainingRatio = waterRemainingMl / reservoirMaxMl;
+
+  const basinG = svg.append("g").attr("transform", "translate(690, 276)").attr("opacity", waterOp);
+
+  basinG.append("rect")
+    .attr("x", 0).attr("y", 0).attr("width", 224).attr("height", 56).attr("rx", 10)
+    .attr("fill", "#d8cfc2").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
+
+  const waterHeight = Math.round(48 * remainingRatio);
+  if (waterHeight > 0) {
+    basinG.append("rect")
+      .attr("class", "water-level")
+      .attr("x", 4)
+      .attr("y", 52 - waterHeight)
+      .attr("width", 216)
+      .attr("height", waterHeight)
+      .attr("rx", 7)
+      .attr("fill", "#4b8bf5")
+      .attr("opacity", 0.82);
+  }
+
+  basinG.append("text")
+    .attr("x", 112).attr("y", 32).attr("text-anchor", "middle")
+    .attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
+    .text(`Water Remaining: ${waterRemainingMl.toFixed(1)} / ${reservoirMaxMl} mL`);
+
   // ---- 4. Centerpiece Digital Pet Sapling Mascot ---------------------------
   const saplingG = svg.append("g")
     .attr("id", "macroSapling")
-    .attr("transform", "translate(480, 285)");
+    .attr("transform", "translate(480, 295)");
 
-  // Terrarium Glass Dome Pedestal
   saplingG.append("ellipse")
     .attr("cx", 0).attr("cy", 12).attr("rx", 86).attr("ry", 20)
     .attr("fill", "#d8c3a5").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
 
-  // Trunk & Branches
   saplingG.append("path")
     .attr("d", "M -11,8 Q -8,-58 0,-118 Q 8,-58 11,8 Z")
     .attr("fill", prof.trunk);
@@ -353,7 +416,6 @@ function renderEcosystemDiorama(stats) {
       .attr("transform", (d) => `translate(${d.x},${d.y}) rotate(${d.r + prof.droop}) scale(${prof.leafScale})`);
   }
 
-  // Fallen leaves around pedestal
   const fallenX = [-68, -52, -36, -20, -8, 14, 28, 44, 60, 74].slice(0, prof.fallen);
   saplingG.selectAll(".fallen-macro")
     .data(fallenX)
@@ -365,7 +427,6 @@ function renderEcosystemDiorama(stats) {
     .attr("ry", 4)
     .attr("fill", prof.canopy);
 
-  // Expressive Pet Face
   const face = saplingG.append("g").attr("transform", "translate(0, -42)");
   face.append("circle").attr("cx", -7).attr("cy", 0).attr("r", 2.5).attr("fill", "#182840");
   face.append("circle").attr("cx", 7).attr("cy", 0).attr("r", 2.5).attr("fill", "#182840");
@@ -393,7 +454,6 @@ function renderEcosystemDiorama(stats) {
     });
   }
 
-  // Metric summary cards below the diorama
   const miles = eq.carMeters / 1609.34;
   const carText = miles >= 0.01 ? `${miles.toFixed(2)} miles` : `${Math.round(eq.carMeters)} meters`;
   const treeHours = (impact.co2g / 2.5).toFixed(1);
@@ -401,8 +461,8 @@ function renderEcosystemDiorama(stats) {
   document.getElementById("ecoMetrics").innerHTML = `
     <div class="studio-metric-card">
       <div class="k">Smartphone Charges</div>
-      <div class="v">${eq.phoneCharges.toFixed(2)}</div>
-      <div class="s">Based on 12 Wh battery</div>
+      <div class="v">${totalCharges.toFixed(2)}</div>
+      <div class="s">Based on 12 Wh battery (${partialBars * 25}% on active cell)</div>
     </div>
     <div class="studio-metric-card">
       <div class="k">Car Travel Equivalent</div>
@@ -416,51 +476,102 @@ function renderEcosystemDiorama(stats) {
     </div>
     <div class="studio-metric-card">
       <div class="k">Cooling Water Drawn</div>
-      <div class="v">${fmtWater(impact.waterMl)}</div>
-      <div class="s">${eq.cups.toFixed(2)} cups of water</div>
+      <div class="v">${fmtWater(waterDrawnMl)}</div>
+      <div class="s">${eq.cups.toFixed(2)} cups drawn · ${waterRemainingMl.toFixed(1)} mL left</div>
     </div>
   `;
   document.getElementById("ecoCaution").textContent = prof.caution;
 }
 
 // ============================================================================
-// SCREEN 2: TEMPORAL PULSE (24-Hour Radial Dial + Stream Wave)
+// SCREEN 2: TEMPORAL PULSE (24-Hour Radial Dial + Stream Wave from 00:00)
 // ============================================================================
 
 function renderTemporalPulse(stats) {
-  const rawHours = lastHours(stats, 24);
   const bots = Object.keys(CHATBOTS);
-  const preset = SIM_PRESETS[state.simPreset];
 
-  const hourlyData = rawHours.map((item, idx) => {
-    const dt = new Date(item.key.replace("T", ":00:00"));
-    const hr = Number.isNaN(dt.getHours()) ? idx % 24 : dt.getHours();
+  const hourlyData = Array.from({ length: 24 }, (_, hr) => ({
+    label: `${String(hr).padStart(2, "0")}:00`,
+    hour: hr,
+    chatgpt: 0,
+    gemini: 0,
+    claude: 0,
+    total: 0,
+    dominantBot: null,
+  }));
 
-    if (state.simPreset !== "live" && preset) {
-      // Synthetic curve for preset previews
-      const isNight = hr >= 0 && hr < 5;
-      const base = isNight
-        ? (state.simPreset === "barren" ? 6 + (hr % 3) * 3 : 1)
-        : Math.max(1, Math.round(Math.sin(((hr - 8) / 14) * Math.PI) * (preset.prompts / 3)));
-      return {
-        label: `${String(hr).padStart(2, "0")}:00`,
-        hour: hr,
-        chatgpt: Math.max(0, Math.round(base * 0.5)),
-        gemini: Math.max(0, Math.round(base * 0.3)),
-        claude: Math.max(0, Math.round(base * 0.2)),
-        total: Math.max(0, base),
-      };
+  if (state.simPreset !== "live" && SIM_PRESETS[state.simPreset]) {
+    for (let hr = 0; hr < 24; hr++) {
+      let cgpt = 0;
+      let gem = 0;
+      let cld = 0;
+
+      if (state.simPreset === "thriving") {
+        if (hr === 10) { cgpt = 3; gem = 1; }
+        else if (hr === 14) { cld = 2; }
+      } else if (state.simPreset === "healthy") {
+        if (hr >= 9 && hr <= 17) {
+          const wave = Math.max(1, Math.round(Math.sin(((hr - 9) / 8) * Math.PI) * 8));
+          cgpt = hr <= 13 ? wave : Math.round(wave * 0.4);
+          gem = hr > 13 ? wave : Math.round(wave * 0.3);
+          cld = Math.round(wave * 0.25);
+        }
+      } else if (state.simPreset === "stressed") {
+        if (hr === 10) { cgpt = 14; gem = 4; }
+        else if (hr === 22) { cld = 15; cgpt = 3; }
+        else if (hr > 10 && hr < 22) { gem = 2; cgpt = 2; }
+      } else if (state.simPreset === "withering") {
+        if (hr >= 13 && hr <= 17) { gem = 22; cgpt = 6; }
+        else if (hr === 2 || hr === 3) { cld = 10; }
+        else { cgpt = 2; }
+      } else if (state.simPreset === "barren") {
+        if (hr >= 0 && hr < 5) {
+          cld = 28 + (hr % 3) * 10;
+          gem = 8;
+        } else if (hr > 12 && hr < 18) {
+          cgpt = 8;
+        } else {
+          cgpt = 1;
+        }
+      }
+
+      const tot = cgpt + gem + cld;
+      let dom = null;
+      if (tot > 0) {
+        if (cld >= cgpt && cld >= gem) dom = "claude";
+        else if (gem >= cgpt && gem >= cld) dom = "gemini";
+        else dom = "chatgpt";
+      }
+
+      hourlyData[hr].chatgpt = cgpt;
+      hourlyData[hr].gemini = gem;
+      hourlyData[hr].claude = cld;
+      hourlyData[hr].total = tot;
+      hourlyData[hr].dominantBot = dom;
     }
+  } else {
+    const rawHours = lastHours(stats, 24);
+    for (const item of rawHours) {
+      const hr = parseHourFromKey(item.key, item.label);
+      if (!hourlyData[hr]) continue;
 
-    const row = { label: item.label, hour: hr, chatgpt: 0, gemini: 0, claude: 0, total: 0 };
-    for (const b of bots) {
-      let v = periodMetric(item.period, b, "prompts", state.scenario);
-      if (v === 0) v = periodMetric(item.period, b, "requests", state.scenario);
-      row[b] = v;
-      row.total += v;
+      for (const b of bots) {
+        let v = periodMetric(item.period, b, "prompts", state.scenario);
+        if (v === 0) v = periodMetric(item.period, b, "requests", state.scenario);
+        hourlyData[hr][b] += v;
+        hourlyData[hr].total += v;
+      }
+
+      if (hourlyData[hr].total > 0) {
+        const ranked = [
+          ["chatgpt", hourlyData[hr].chatgpt],
+          ["gemini", hourlyData[hr].gemini],
+          ["claude", hourlyData[hr].claude],
+        ].sort((a, b) => b[1] - a[1]);
+        hourlyData[hr].dominantBot = ranked[0][0];
+      }
     }
-    return row;
-  });
+  }
 
   const maxTotal = Math.max(1, ...hourlyData.map((d) => d.total));
   const sumTotal = hourlyData.reduce((s, d) => s + d.total, 0);
@@ -475,22 +586,20 @@ function renderTemporalPulse(stats) {
 
   document.getElementById("pulsePersonaBadge").textContent = `Persona: ${persona}`;
 
-  // ---- Left SVG: 24-Hour Circular Dial -------------------------------------
+  // ---- Left SVG: 24-Hour Circular Dial starting at 00:00 ------------------
   const dialSvg = d3.select("#pulseDialSvg");
   dialSvg.selectAll("*").remove();
 
   const dialG = dialSvg.append("g").attr("transform", "translate(180, 160)");
   const innerR = 48;
-  const outerR = 128;
+  const outerR = 124;
 
-  // Outer bezel in Buff
   dialG.append("circle")
-    .attr("r", outerR + 12)
+    .attr("r", outerR + 14)
     .attr("fill", "#fbf7f0")
     .attr("stroke", "#dfd5c5")
     .attr("stroke-width", 2);
 
-  // Day/Night inner ring
   dialG.append("circle")
     .attr("r", innerR)
     .attr("fill", nightShare >= 25 ? "#2b1d3d" : "#f5e6cc")
@@ -498,13 +607,13 @@ function renderTemporalPulse(stats) {
     .attr("stroke-width", 1.5);
 
   const angle = d3.scaleLinear().domain([0, 24]).range([0, 2 * Math.PI]);
-  const rad = d3.scaleLinear().domain([0, maxTotal]).range([innerR + 8, outerR]);
+  const rad = d3.scaleLinear().domain([0, maxTotal]).range([innerR + 6, outerR]);
 
   const arc = d3.arc()
-    .innerRadius(innerR + 4)
+    .innerRadius(innerR + 3)
     .outerRadius((d) => rad(d.total))
-    .startAngle((d, i) => angle(i))
-    .endAngle((d, i) => angle(i + 1) - 0.03)
+    .startAngle((d) => angle(d.hour))
+    .endAngle((d) => angle(d.hour + 1) - 0.03)
     .cornerRadius(3);
 
   dialG.selectAll(".dial-bar")
@@ -515,25 +624,23 @@ function renderTemporalPulse(stats) {
     .attr("d", arc)
     .attr("fill", (d) => {
       if (d.total === 0) return "#dbe4ee";
-      if (d.hour >= 0 && d.hour < 5) return "#c4552d";
-      return "#1d3c6a";
+      return COLORS[d.dominantBot] || "#1d3c6a";
     })
     .on("mousemove", (event, d) => {
       setTip(`${d.label}\nTotal activity: ${d.total}\nChatGPT: ${d.chatgpt} · Gemini: ${d.gemini} · Claude: ${d.claude}`, event);
     })
     .on("mouseleave", () => setTip(null));
 
-  // Clock hour labels (00, 06, 12, 18)
   [
-    { h: 0, text: "24" },
+    { h: 0, text: "00" },
     { h: 6, text: "06" },
     { h: 12, text: "12" },
     { h: 18, text: "18" },
   ].forEach((mk) => {
     const a = angle(mk.h) - Math.PI / 2;
     dialG.append("text")
-      .attr("x", Math.cos(a) * (outerR + 2))
-      .attr("y", Math.sin(a) * (outerR + 2))
+      .attr("x", Math.cos(a) * (outerR + 8))
+      .attr("y", Math.sin(a) * (outerR + 8))
       .attr("text-anchor", "middle")
       .attr("dy", "0.35em")
       .attr("font-size", "11px")
@@ -557,11 +664,11 @@ function renderTemporalPulse(stats) {
     .attr("fill", nightShare >= 25 ? "#ffffff" : "#182840")
     .text(sumTotal ? peakSlot.label : "–");
 
-  // ---- Right SVG: Smooth Layered Area Stream -------------------------------
+  // ---- Right SVG: Smooth Layered Area Stream starting at 00:00 ------------
   const waveSvg = d3.select("#pulseWaveSvg");
   waveSvg.selectAll("*").remove();
 
-  const margin = { top: 24, right: 20, bottom: 34, left: 36 };
+  const margin = { top: 24, right: 20, bottom: 34, left: 38 };
   const w = 540 - margin.left - margin.right;
   const h = 320 - margin.top - margin.bottom;
   const wg = waveSvg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
@@ -573,15 +680,15 @@ function renderTemporalPulse(stats) {
   const stackedSeries = stack(hourlyData);
 
   const area = d3.area()
-    .x((d, i) => x(i))
+    .x((d) => x(d.data.hour))
     .y0((d) => y(d[0]))
     .y1((d) => y(d[1]))
     .curve(d3.curveCatmullRom.alpha(0.5));
 
   const streamColors = {
-    chatgpt: "#0f9d76",
-    gemini: "#4b8bf5",
-    claude: "#c8964b",
+    chatgpt: COLORS.chatgpt,
+    gemini: COLORS.gemini,
+    claude: COLORS.claude,
   };
 
   wg.selectAll(".stream-layer")
@@ -597,8 +704,8 @@ function renderTemporalPulse(stats) {
     .attr("transform", `translate(0,${h})`)
     .call(
       d3.axisBottom(x)
-        .ticks(8)
-        .tickFormat((i) => (hourlyData[i] ? hourlyData[i].label : ""))
+        .tickValues([0, 3, 6, 9, 12, 15, 18, 21, 23])
+        .tickFormat((hr) => `${String(Math.round(hr)).padStart(2, "0")}:00`)
     );
 
   wg.append("g").call(d3.axisLeft(y).ticks(5));
@@ -615,7 +722,7 @@ function renderTemporalPulse(stats) {
       <div class="s">${nightTotal} late-night interactions</div>
     </div>
     <div class="studio-metric-card">
-      <div class="k">Active Hours (Last 24h)</div>
+      <div class="k">Active Hours (00–23h)</div>
       <div class="v">${hourlyData.filter((d) => d.total > 0).length} / 24h</div>
       <div class="s">Hours with at least 1 query</div>
     </div>
@@ -639,6 +746,7 @@ function renderTemporalPulse(stats) {
 let physicsEngine = null;
 let physicsRender = null;
 let physicsRunner = null;
+let lastPhysicsTokenKey = null;
 
 function stopPhysics() {
   if (physicsRender && Matter.Render) {
@@ -647,36 +755,67 @@ function stopPhysics() {
   if (physicsRunner && Matter.Runner) {
     Matter.Runner.stop(physicsRunner);
   }
+  physicsEngine = null;
+  physicsRender = null;
+  physicsRunner = null;
 }
 
-function spawnTokenBody(x, y, bot) {
-  const palette = {
-    chatgpt: "#0f9d76",
-    gemini: "#4b8bf5",
-    claude: "#d97757",
-  };
-  const fill = palette[bot] || "#c8964b";
-  const isCircle = bot === "gemini";
-  if (isCircle) {
-    return Matter.Bodies.circle(x, y, 16, {
-      restitution: 0.45,
-      friction: 0.1,
-      render: { fillStyle: fill, strokeStyle: "#182840", lineWidth: 1.5 },
+function createBotPhysicsBody(x, y, bot) {
+  const radius = 12;
+  if (bot === "gemini") {
+    return Matter.Bodies.circle(x, y, radius, {
+      restitution: 0.35,
+      friction: 0.18,
+      render: { fillStyle: COLORS.gemini, strokeStyle: "#182840", lineWidth: 1.5 },
     });
   }
-  return Matter.Bodies.rectangle(x, y, 30, 30, {
-    chamfer: { radius: 6 },
-    restitution: 0.35,
-    friction: 0.15,
-    render: { fillStyle: fill, strokeStyle: "#182840", lineWidth: 1.5 },
+  if (bot === "claude") {
+    return Matter.Bodies.polygon(x, y, 3, radius + 2, {
+      restitution: 0.35,
+      friction: 0.2,
+      render: { fillStyle: COLORS.claude, strokeStyle: "#182840", lineWidth: 1.5 },
+    });
+  }
+  return Matter.Bodies.rectangle(x, y, radius * 2, radius * 2, {
+    chamfer: { radius: 4 },
+    restitution: 0.3,
+    friction: 0.2,
+    render: { fillStyle: COLORS.chatgpt, strokeStyle: "#182840", lineWidth: 1.5 },
   });
 }
 
-function renderTokenPhysics(stats) {
+function allocatePhysicsBodies(botTokens, totalTok, tokensPerBlock, maxBodies) {
+  if (totalTok <= 0) return [];
+  const needed = Math.ceil(totalTok / tokensPerBlock);
+  const count = Math.min(maxBodies, needed);
+  const entries = Object.entries(botTokens).filter(([, v]) => v > 0);
+  if (!entries.length || count <= 0) return [];
+
+  const exacts = entries.map(([bot, tok]) => {
+    const exact = (tok / totalTok) * count;
+    const base = Math.floor(exact);
+    return { bot, rem: exact - base, n: base };
+  });
+
+  let assigned = exacts.reduce((s, item) => s + item.n, 0);
+  exacts.sort((a, b) => b.rem - a.rem);
+  for (let i = 0; i < count - assigned; i++) {
+    exacts[i % exacts.length].n += 1;
+  }
+
+  exacts.sort((a, b) => a.bot.localeCompare(b.bot));
+  const list = [];
+  for (const item of exacts) {
+    for (let i = 0; i < item.n; i++) {
+      list.push(item.bot);
+    }
+  }
+  return list;
+}
+
+function renderTokenPhysics(stats, forceRebuild = false) {
   const canvas = document.getElementById("tokenCanvas");
   if (!canvas) return;
-
-  stopPhysics();
 
   const preset = SIM_PRESETS[state.simPreset];
   const tokenByBot = {};
@@ -692,11 +831,64 @@ function renderTokenPhysics(stats) {
     totalTokens += tokenByBot[bot];
   }
 
-  const overloaded = totalTokens > 12000;
-  document.getElementById("tokenLoadBadge").textContent =
-    `${fmtTokens(totalTokens)} Processed · ${overloaded ? "Container Overflowing!" : "Within Capacity"}`;
+  const tokensPerBlock = 2000;
+  const maxBodies = 180;
+  const rawBlocksNeeded = totalTokens > 0 ? Math.ceil(totalTokens / tokensPerBlock) : 0;
+  const isSliced = rawBlocksNeeded > maxBodies;
+  const overloaded = totalTokens > 100000;
+  const maxShownTokens = maxBodies * tokensPerBlock;
 
-  // Setup Matter.js Engine
+  const topBotEntry = Object.entries(tokenByBot).sort((a, b) => b[1] - a[1])[0];
+  const topBotLabel = topBotEntry && topBotEntry[1] > 0 ? NAMES[topBotEntry[0]] : "None yet";
+
+  document.getElementById("tokenLoadBadge").textContent =
+    `${fmtTokens(totalTokens)} Processed · Top: ${topBotLabel}`;
+
+  document.getElementById("tokenPhysicsNote").textContent = isSliced
+    ? `Drag blocks with your mouse · Bucket capped at ${maxBodies} shapes (${fmtTokens(maxShownTokens)} of ${fmtTokens(totalTokens)} shown @ ${fmtTokens(tokensPerBlock)}/shape)`
+    : `Drag blocks with your mouse · ${Math.min(maxBodies, rawBlocksNeeded)} / ${maxBodies} shapes shown (${fmtTokens(tokensPerBlock)}/shape · max ${fmtTokens(maxShownTokens)})`;
+
+  // Expanded literary equivalents covering single novels, multi-volume trilogies, and complete series
+  const pages = totalTokens / 350;
+  const gatsbyPct = Math.min(100, (totalTokens / 64000) * 100);
+  const lotrPct = Math.min(100, (totalTokens / 600000) * 100);
+  const hpSeriesPct = Math.min(100, (totalTokens / 1450000) * 100);
+
+  document.getElementById("tokenLiteraryBox").innerHTML = `
+    <div class="book-card">
+      <h3>Printed Book Pages</h3>
+      <div style="font-size:21px;font-weight:750">${pages.toLocaleString(undefined, { maximumFractionDigits: 1 })} pages</div>
+      <div class="sub">Assuming ~350 tokens per standard printed page</div>
+    </div>
+    <div class="book-card">
+      <h3>The Great Gatsby (~64k tok)</h3>
+      <div class="sub">${(totalTokens / 64000).toFixed(2)}× of F. Scott Fitzgerald's novel</div>
+      <div class="book-progress"><div style="width:${gatsbyPct}%"></div></div>
+    </div>
+    <div class="book-card">
+      <h3>The Lord of the Rings Trilogy (~600k tok)</h3>
+      <div class="sub">${lotrPct.toFixed(1)}% of Tolkien's complete 3-volume epic</div>
+      <div class="book-progress"><div style="width:${lotrPct}%"></div></div>
+    </div>
+    <div class="book-card">
+      <h3>Harry Potter Complete 7-Book Series (~1.45M tok)</h3>
+      <div class="sub">${hpSeriesPct.toFixed(1)}% of the entire 7-volume collection</div>
+      <div class="book-progress"><div style="width:${hpSeriesPct}%"></div></div>
+    </div>
+  `;
+
+  document.getElementById("tokenCaution").textContent = overloaded
+    ? `Over 100k tokens: heavy context load (${fmtTokens(totalTokens)} total). Start fresh chats to avoid re-sending long histories.`
+    : "Token weight represents both your prompts and the model's replies. Drag shapes inside the bucket or click '+ Drop Reasoning Burst'.";
+
+  const physicsKey = `${state.simPreset}|${totalTokens}|${tokenByBot.chatgpt}|${tokenByBot.gemini}|${tokenByBot.claude}`;
+  if (!forceRebuild && physicsEngine && lastPhysicsTokenKey === physicsKey) {
+    return;
+  }
+  lastPhysicsTokenKey = physicsKey;
+
+  stopPhysics();
+
   const engine = Matter.Engine.create();
   physicsEngine = engine;
 
@@ -704,38 +896,36 @@ function renderTokenPhysics(stats) {
     canvas,
     engine,
     options: {
-      width: 560,
-      height: 320,
+      width: 580,
+      height: 350,
       wireframes: false,
       background: "#e6f0fa",
     },
   });
   physicsRender = render;
 
-  // Container Bin Walls (U-shaped vessel in the center of canvas)
+  const wallColor = overloaded ? "#b84a39" : "#1d3c6a";
   const wallOpts = {
     isStatic: true,
-    render: { fillStyle: overloaded ? "#b84a39" : "#1d3c6a" },
+    render: { fillStyle: wallColor },
   };
-  const ground = Matter.Bodies.rectangle(280, 296, 320, 16, wallOpts);
-  const leftWall = Matter.Bodies.rectangle(126, 200, 14, 190, wallOpts);
-  const rightWall = Matter.Bodies.rectangle(434, 200, 14, 190, wallOpts);
+  const floor = Matter.Bodies.rectangle(290, 326, 500, 16, wallOpts);
+  const leftWall = Matter.Bodies.rectangle(48, 206, 16, 256, wallOpts);
+  const rightWall = Matter.Bodies.rectangle(532, 206, 16, 256, wallOpts);
 
-  Matter.Composite.add(engine.world, [ground, leftWall, rightWall]);
+  Matter.Composite.add(engine.world, [floor, leftWall, rightWall]);
 
-  // Spawn blocks proportional to tokens (~1 block per 250 tokens, up to 55 blocks)
-  const bodies = [];
-  for (const bot of Object.keys(CHATBOTS)) {
-    const count = tokenByBot[bot] > 0 ? Math.min(22, Math.max(1, Math.ceil(tokenByBot[bot] / 250))) : 0;
-    for (let i = 0; i < count; i++) {
-      const x = 165 + Math.random() * 230;
-      const y = -20 - i * 28 - Math.random() * 20;
-      bodies.push(spawnTokenBody(x, y, bot));
-    }
+  const botQueue = allocatePhysicsBodies(tokenByBot, totalTokens, tokensPerBlock, maxBodies);
+  const bodies = botQueue.map((bot, i) => {
+    const x = 90 + ((i * 37) % 400);
+    const y = -20 - Math.floor(i / 14) * 26;
+    return createBotPhysicsBody(x, y, bot);
+  });
+
+  if (bodies.length) {
+    Matter.Composite.add(engine.world, bodies);
   }
-  Matter.Composite.add(engine.world, bodies);
 
-  // Mouse drag interaction
   const mouse = Matter.Mouse.create(canvas);
   const mouseConstraint = Matter.MouseConstraint.create(engine, {
     mouse,
@@ -748,36 +938,9 @@ function renderTokenPhysics(stats) {
   const runner = Matter.Runner.create();
   physicsRunner = runner;
   Matter.Runner.run(runner, engine);
-
-  // Literary & Cognitive Load Comparisons on the right
-  const pages = totalTokens / 350;
-  const gatsbyPct = Math.min(100, (totalTokens / 64000) * 100);
-  const thesisPct = Math.min(100, (totalTokens / 15000) * 100);
-
-  document.getElementById("tokenLiteraryBox").innerHTML = `
-    <div class="book-card">
-      <h3>Printed Book Pages</h3>
-      <div style="font-size:22px;font-weight:750">${pages.toFixed(1)} pages</div>
-      <div class="sub">Assuming ~350 tokens per standard novel page</div>
-    </div>
-    <div class="book-card">
-      <h3>Senior Thesis Equivalent (~15k tok)</h3>
-      <div class="sub">${thesisPct.toFixed(1)}% of a 40-page campus honors thesis</div>
-      <div class="book-progress"><div style="width:${thesisPct}%"></div></div>
-    </div>
-    <div class="book-card">
-      <h3>The Great Gatsby (~64k tok)</h3>
-      <div class="sub">${gatsbyPct.toFixed(1)}% of F. Scott Fitzgerald's novel</div>
-      <div class="book-progress"><div style="width:${gatsbyPct}%"></div></div>
-    </div>
-  `;
-
-  document.getElementById("tokenCaution").textContent = overloaded
-    ? "High Token Volume: Every message in a long chat thread re-transmits the entire conversation history. Start fresh threads to cut redundant token weight."
-    : "Token weight represents both your prompts and the model's replies. Drag the blocks in the container or click '+ Drop Reasoning Burst' to see how long contexts pile up.";
 }
 
-function renderStudio(stats) {
+function renderStudio(stats, forcePhysicsRebuild = false) {
   const panes = {
     ecosystem: document.getElementById("pane-ecosystem"),
     pulse: document.getElementById("pane-pulse"),
@@ -789,11 +952,12 @@ function renderStudio(stats) {
 
   if (state.studioScreen !== "tokens") {
     stopPhysics();
+    lastPhysicsTokenKey = null;
   }
 
   if (state.studioScreen === "ecosystem") renderEcosystemDiorama(stats);
   else if (state.studioScreen === "pulse") renderTemporalPulse(stats);
-  else if (state.studioScreen === "tokens") renderTokenPhysics(stats);
+  else if (state.studioScreen === "tokens") renderTokenPhysics(stats, forcePhysicsRebuild);
 }
 
 // ============================================================================
@@ -1173,7 +1337,7 @@ function renderTable(stats) {
   }
 }
 
-function render(stats, skipPhysicsRebuild = false) {
+function render(stats, forcePhysicsRebuild = false) {
   stats = ensureShape(stats);
   state.stats = stats;
   const ai = sumAi(stats.ai);
@@ -1201,14 +1365,10 @@ function render(stats, skipPhysicsRebuild = false) {
   renderLegend();
   renderChart();
   renderTable(stats);
-
-  // Avoid resetting the active 2D physics world every 5s background poll
-  if (!(skipPhysicsRebuild && state.studioScreen === "tokens" && physicsEngine)) {
-    renderStudio(stats);
-  }
+  renderStudio(stats, forcePhysicsRebuild);
 }
 
-function wireSeg(id, attr, key) {
+function wireSeg(id, attr, key, forcePhysics = false) {
   const el = document.getElementById(id);
   if (!el) return;
   el.addEventListener("click", (event) => {
@@ -1227,7 +1387,7 @@ function wireSeg(id, attr, key) {
     ) {
       state.hidden.other = true;
     }
-    render(state.stats);
+    render(state.stats, forcePhysics);
   });
 }
 
@@ -1273,7 +1433,7 @@ async function refreshShareStatus() {
 async function refresh(isPoll = false) {
   if (state.hovering) return;
   const stats = await api.runtime.sendMessage({ type: "get" });
-  if (stats) render(stats, isPoll);
+  if (stats) render(stats, !isPoll);
   await refreshShareStatus();
 }
 
@@ -1340,30 +1500,28 @@ document.getElementById("stopShare").addEventListener("click", async () => {
 document.getElementById("refresh").addEventListener("click", () => refresh(false));
 document.getElementById("reset").addEventListener("click", async () => {
   if (!confirm("Reset all AI traffic counts, prompts, and hourly/daily history?")) return;
-  render(await api.runtime.sendMessage({ type: "reset" }), false);
+  render(await api.runtime.sendMessage({ type: "reset" }), true);
 });
 
-// Wire segmented controls (including the new Interactive Studio tabs & Simulation bar)
-wireSeg("rangeSeg", "range", "range");
-wireSeg("metricSeg", "metric", "metric");
-wireSeg("studioTabs", "screen", "studioScreen");
-wireSeg("simSeg", "sim", "simPreset");
-wireSeg("ecoFocusSeg", "focus", "ecoFocus");
+wireSeg("rangeSeg", "range", "range", false);
+wireSeg("metricSeg", "metric", "metric", false);
+wireSeg("studioTabs", "screen", "studioScreen", true);
+wireSeg("simSeg", "sim", "simPreset", true);
+wireSeg("ecoFocusSeg", "focus", "ecoFocus", false);
 
-// Physics interactive buttons
 document.getElementById("dropBurstBtn").addEventListener("click", () => {
   if (!physicsEngine) return;
   const bots = ["chatgpt", "gemini", "claude"];
   const burst = [];
   for (let i = 0; i < 8; i++) {
     const bot = bots[i % bots.length];
-    burst.push(spawnTokenBody(180 + Math.random() * 200, -10 - i * 25, bot));
+    burst.push(createBotPhysicsBody(140 + Math.random() * 300, -15 - i * 25, bot));
   }
   Matter.Composite.add(physicsEngine.world, burst);
 });
 
 document.getElementById("restackTokensBtn").addEventListener("click", () => {
-  if (state.stats) renderTokenPhysics(state.stats);
+  if (state.stats) renderTokenPhysics(state.stats, true);
 });
 
 refresh(false);

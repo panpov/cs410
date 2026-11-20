@@ -26,12 +26,59 @@ let testOverrideIndex = 0;
 
 const SIM_ORDER = ["live", "thriving", "healthy", "stressed", "withering", "barren"];
 
+// Bucket capacity = 25 cols * 15 rows = 375 blocks @ 2,000 tok/block => 750,000 tok = 100% full
+// Presets step: 0% (Thriving) -> 25% (Healthy) -> 50% (Stressed) -> 100% (Withering) -> >100% (Barren, 375 blocks)
+// Each non-empty state highlights a different most-used chatbot
 const SIM_PRESETS = {
-  thriving: { label: "Thriving", wh: 0.8, waterMl: 0.9, co2g: 0.31, prompts: 3, lateNightShare: 4, tokens: { chatgpt: 250, gemini: 420, claude: 500 } },
-  healthy:  { label: "Healthy", wh: 2.4, waterMl: 2.6, co2g: 0.95, prompts: 8, lateNightShare: 10, tokens: { chatgpt: 6000, gemini: 8000, claude: 3000 } },
-  stressed: { label: "Stressed", wh: 12.0, waterMl: 11.5, co2g: 4.70, prompts: 35, lateNightShare: 20, tokens: { chatgpt: 12000, gemini: 10000, claude: 5600 } },
-  withering:{ label: "Withering", wh: 28.0, waterMl: 25.8, co2g: 10.90, prompts: 80, lateNightShare: 32, tokens: { chatgpt: 14000, gemini: 98000, claude: 18200 } },
-  barren:   { label: "Barren", wh: 175.0, waterMl: 150.0, co2g: 67.55, prompts: 500, lateNightShare: 54, tokens: { chatgpt: 705000, gemini: 625000, claude: 880000 } },
+  thriving: {
+    label: "Thriving",
+    wh: 0.8,
+    waterMl: 0.9,
+    co2g: 0.31,
+    prompts: 3,
+    lateNightShare: 4,
+    tokens: { chatgpt: 0, gemini: 0, claude: 0 },
+  },
+  healthy: {
+    label: "Healthy",
+    wh: 2.4,
+    waterMl: 2.6,
+    co2g: 0.95,
+    prompts: 8,
+    lateNightShare: 10,
+    // 188,000 tok / 2,000 = 94 blocks (~25% of 375); Gemini is highest
+    tokens: { chatgpt: 48000, gemini: 92000, claude: 48000 },
+  },
+  stressed: {
+    label: "Stressed",
+    wh: 12.0,
+    waterMl: 11.5,
+    co2g: 4.70,
+    prompts: 35,
+    lateNightShare: 20,
+    // 376,000 tok / 2,000 = 188 blocks (~50% of 375); Claude is highest
+    tokens: { chatgpt: 98000, gemini: 98000, claude: 180000 },
+  },
+  withering: {
+    label: "Withering",
+    wh: 28.0,
+    waterMl: 25.8,
+    co2g: 10.90,
+    prompts: 80,
+    lateNightShare: 32,
+    // 750,000 tok / 2,000 = 375 blocks (100% of 375); ChatGPT is highest
+    tokens: { chatgpt: 350000, gemini: 200000, claude: 200000 },
+  },
+  barren: {
+    label: "Barren",
+    wh: 175.0,
+    waterMl: 150.0,
+    co2g: 67.55,
+    prompts: 500,
+    lateNightShare: 54,
+    // 1,500,000 tok (over 100% capacity; capped at same 375 blocks); Gemini is highest
+    tokens: { chatgpt: 400000, gemini: 700000, claude: 400000 },
+  },
 };
 
 function row(label, bucket, cls = "") {
@@ -401,70 +448,111 @@ function getBlockPath(bot, size) {
   return "";
 }
 
+function allocateBlocksProportionally(botTokens, totalTok, tokensPerBlock, bucketCapacity) {
+  if (totalTok <= 0) return [];
+  const rawTotalBlocks = Math.ceil(totalTok / tokensPerBlock);
+  const targetBlocks = Math.min(bucketCapacity, rawTotalBlocks);
+
+  const entries = Object.entries(botTokens).filter(([, tok]) => tok > 0);
+  if (!entries.length || targetBlocks <= 0) return [];
+
+  const exacts = entries.map(([bot, tok]) => {
+    const exact = (tok / totalTok) * targetBlocks;
+    const base = Math.floor(exact);
+    return { bot, rem: exact - base, count: base };
+  });
+
+  let assigned = exacts.reduce((sum, item) => sum + item.count, 0);
+  exacts.sort((a, b) => b.rem - a.rem);
+  for (let i = 0; i < targetBlocks - assigned; i++) {
+    exacts[i % exacts.length].count += 1;
+  }
+
+  exacts.sort((a, b) => a.bot.localeCompare(b.bot));
+  const blocks = [];
+  for (const item of exacts) {
+    for (let i = 0; i < item.count; i++) {
+      blocks.push({ bot: item.bot, color: COLORS[item.bot] || "#1d3c6a" });
+    }
+  }
+  return blocks;
+}
+
 function renderMicroTokens(svg, stats) {
   const bots = Object.keys(CHATBOTS);
-  const blocks = [];
-  let totalTok = 0;
   const testSimKey = SIM_ORDER[testOverrideIndex];
   const preset = SIM_PRESETS[testSimKey];
 
+  const botTokens = {};
+  let totalTok = 0;
   let topBotName = "None yet";
   let maxBotTok = 0;
 
-  const isBarrenTest = testOverrideIndex === 5;
-  const blockVal = isBarrenTest ? 4000 : 1500;
-  const maxVisualBlocks = 126; // 21 cols × 6 rows cleanly inside the tapered bucket
-
   for (const bot of bots) {
-    let botTok = 0;
+    let tok = 0;
     if (testSimKey !== "live" && preset) {
-      botTok = preset.tokens[bot] || 0;
+      tok = preset.tokens[bot] || 0;
     } else {
       const t = tokensOf(stats.ai[bot] || {});
-      botTok = t.in + t.out;
+      tok = t.in + t.out;
     }
-    totalTok += botTok;
+    botTokens[bot] = tok;
+    totalTok += tok;
 
-    if (botTok > maxBotTok) {
-      maxBotTok = botTok;
+    if (tok > maxBotTok) {
+      maxBotTok = tok;
       topBotName = NAMES[bot];
-    }
-
-    const count = botTok > 0 ? Math.min(60, Math.max(1, Math.ceil(botTok / blockVal))) : 0;
-    for (let i = 0; i < count; i++) {
-      blocks.push({ bot, color: COLORS[bot] || "#1d3c6a" });
     }
   }
 
-  blocks.sort((a, b) => a.bot.localeCompare(b.bot));
-  const visibleBlocks = blocks.slice(0, maxVisualBlocks);
+  // 25 columns across the bucket width * 15 stacked rows up to the top fill line = 375 blocks
+  const cols = 25;
+  const rows = 15;
+  const bucketCapacity = cols * rows; // 375 blocks
+  const size = 6.2;
+  const gap = 1.1;
+  const step = size + gap; // 7.3px (25 * 7.3 - 1.1 = 181.4px wide)
 
+  const tokensPerBlock = 2000; // 375 * 2,000 = 750,000 tok (750.0k) = 100% full
+  const rawBlocksNeeded = totalTok > 0 ? Math.ceil(totalTok / tokensPerBlock) : 0;
+  const isSliced = rawBlocksNeeded > bucketCapacity;
+
+  const visibleBlocks = allocateBlocksProportionally(
+    botTokens,
+    totalTok,
+    tokensPerBlock,
+    bucketCapacity
+  );
+
+  const fillPct = Math.round((rawBlocksNeeded / bucketCapacity) * 100);
+  const representedTokens = Math.min(totalTok, visibleBlocks.length * tokensPerBlock);
   const overloaded = totalTok > 100000;
-  const maxCapacityTok = maxVisualBlocks * blockVal;
+  const maxCapacityTok = bucketCapacity * tokensPerBlock;
   const testLabel = testOverrideIndex > 0 ? `[Test ${testOverrideIndex}] ` : "";
-  document.getElementById("stageBadge").textContent = testLabel + `${fmtTokens(totalTok)} Load`;
+
+  document.getElementById("stageBadge").textContent = testLabel + `${fmtTokens(totalTok)} Load (${fillPct}%)`;
   document.getElementById("microStage").style.background = "#e6f0fa";
 
   const capNoteEl = document.getElementById("tokenCapacityNote");
-  capNoteEl.textContent =
-    `Bucket holds up to ${maxVisualBlocks} blocks (${fmtTokens(maxCapacityTok)} at ${fmtTokens(blockVal)}/block) · Totals above max still update`;
+  capNoteEl.textContent = isSliced
+    ? `${visibleBlocks.length}/${bucketCapacity} blocks (${fillPct}% raw · ${fmtTokens(representedTokens)} shown of ${fmtTokens(totalTok)} @ ${fmtTokens(tokensPerBlock)}/block)`
+    : `${visibleBlocks.length}/${bucketCapacity} blocks (${fillPct}% full) · Max ${fmtTokens(maxCapacityTok)} @ ${fmtTokens(tokensPerBlock)}/block`;
 
-  const vessel = svg.append("g").attr("transform", "translate(43, 16)");
+  const vessel = svg.append("g").attr("transform", "translate(43, 14)");
 
   vessel.append("path")
-    .attr("d", "M 0,10 L 10,140 L 208,140 L 218,10")
+    .attr("d", "M 2,14 L 10,142 L 208,142 L 216,14")
     .attr("fill", "#fbf7f0")
     .attr("stroke", overloaded ? "#b84a39" : "#1d3c6a")
     .attr("stroke-width", 2.5);
 
   vessel.append("line")
-    .attr("x1", 6).attr("y1", 34).attr("x2", 214).attr("y2", 34)
+    .attr("x1", 8).attr("y1", 28).attr("x2", 210).attr("y2", 28)
     .attr("stroke", "#b84a39")
     .attr("stroke-dasharray", "3,3");
 
-  const cols = 21;
-  const size = 7;
-  const gap = 1.5;
+  const startX = 18;
+  const bottomY = 134; // 134 - (14 * 7.3) = 31.8 -> fills all 15 rows right to the top
 
   const drawShape = (el, d) => {
     if (d.bot === "gemini") {
@@ -486,16 +574,16 @@ function renderMicroTokens(svg, stats) {
       .enter()
       .append("g")
       .attr("class", "tok-block")
-      .attr("transform", (d, i) => `translate(${20 + (i % cols) * (size + gap)}, -20)`);
+      .attr("transform", (d, i) => `translate(${startX + (i % cols) * step}, -16)`);
 
     elements.each(function (d) {
       drawShape(d3.select(this), d);
     });
 
     elements.transition()
-      .duration(380)
-      .delay((d, i) => i * 6)
-      .attr("transform", (d, i) => `translate(${20 + (i % cols) * (size + gap)}, ${128 - Math.floor(i / cols) * (size + gap)})`);
+      .duration(360)
+      .delay((d, i) => Math.min(600, i * 2))
+      .attr("transform", (d, i) => `translate(${startX + (i % cols) * step}, ${bottomY - Math.floor(i / cols) * step})`);
 
     hasRenderedTokens = true;
   } else {
@@ -504,7 +592,7 @@ function renderMicroTokens(svg, stats) {
       .enter()
       .append("g")
       .attr("class", "tok-block")
-      .attr("transform", (d, i) => `translate(${20 + (i % cols) * (size + gap)}, ${128 - Math.floor(i / cols) * (size + gap)})`);
+      .attr("transform", (d, i) => `translate(${startX + (i % cols) * step}, ${bottomY - Math.floor(i / cols) * step})`);
 
     elements.each(function (d) {
       drawShape(d3.select(this), d);
@@ -523,9 +611,15 @@ function renderMicroTokens(svg, stats) {
       <div class="v">${topBotName}</div>
     </div>
   `;
-  document.getElementById("microCaution").textContent = overloaded
-    ? `Over 100k tokens: bucket outline warns of heavy context load (max ${maxVisualBlocks} blocks shown; counter tracks full total).`
-    : "Keep prompts concise and start fresh chats to avoid re-sending long histories.";
+
+  if (overloaded) {
+    document.getElementById("microCaution").textContent = isSliced
+      ? `Over 100k tokens (${fillPct}% capacity): bucket is capped at ${bucketCapacity} blocks (${fmtTokens(maxCapacityTok)} shown); counter tracks full ${fmtTokens(totalTok)}.`
+      : `Over 100k tokens: bucket outline warns of heavy context load (${visibleBlocks.length}/${bucketCapacity} blocks shown).`;
+  } else {
+    document.getElementById("microCaution").textContent =
+      "Keep prompts concise and start fresh chats to avoid re-sending long histories.";
+  }
 }
 
 function renderInteractive(stats) {

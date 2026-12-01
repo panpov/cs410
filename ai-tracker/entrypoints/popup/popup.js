@@ -3,12 +3,10 @@ import {
   CHATBOTS,
   NAMES,
   COLORS,
-  fmtBytes,
   fmtWh,
   fmtTokens,
   ensureShape,
   sumAi,
-  trafficBytes,
   impactFor,
   equivalents,
   lastHours,
@@ -86,10 +84,11 @@ function parseHourFromKey(key, fallbackLabel) {
 function row(label, bucket, cls = "") {
   const tr = document.createElement("tr");
   if (cls) tr.className = cls;
+  const t = tokensOf(bucket);
   const cells = [
     label,
-    fmtBytes(trafficBytes(bucket)),
-    fmtBytes(bucket.bytes || 0) + "↑ / " + fmtBytes(bucket.bytesIn || 0) + "↓",
+    fmtTokens(t.in + t.out),
+    fmtTokens(t.in) + " in / " + fmtTokens(t.out) + " out",
   ];
   cells.forEach((text, i) => {
     const td = document.createElement("td");
@@ -645,25 +644,24 @@ function render(stats, isPoll = false) {
   stats = ensureShape(stats);
   currentStats = stats;
   const ai = sumAi(stats.ai);
-  const non = stats.nonAi;
-  const total = trafficBytes(ai) + trafficBytes(non);
+  const t = tokensOf(ai);
+  const totalTok = t.in + t.out;
 
-  const share = total ? (trafficBytes(ai) / total) * 100 : 0;
-  document.getElementById("share").textContent = total ? share.toFixed(2) + "%" : "–";
-  document.getElementById("meter").style.width = share + "%";
+  document.getElementById("share").textContent = totalTok ? fmtTokens(totalTok) : "–";
+  document.getElementById("promptTotal").textContent = ai.prompts.toLocaleString();
+  document.getElementById("meter").style.width = totalTok ? (t.in / totalTok) * 100 + "%" : "0";
 
-  document.getElementById("ratio").textContent = trafficBytes(non)
-    ? `AI ÷ non-AI ratio: ${(trafficBytes(ai) / trafficBytes(non)).toFixed(4)} (${((trafficBytes(ai) / trafficBytes(non)) * 100).toFixed(2)}%)`
-    : "";
+  document.getElementById("ratio").textContent = totalTok
+    ? `${fmtTokens(t.in)} in prompts · ${fmtTokens(t.out)} in replies · ~4 characters per token`
+    : "Reload a chatbot tab, then send a message. Tokens are estimated from the message text.";
 
   const rows = document.getElementById("rows");
   rows.replaceChildren();
   for (const [key, bucket] of Object.entries(stats.ai)) rows.appendChild(row(NAMES[key] || key, bucket));
   rows.appendChild(row("All AI chatbots", ai, "total"));
-  rows.appendChild(row("Other websites", non, "total"));
 
   document.getElementById("since").textContent =
-    "Counting since " + new Date(stats.since).toLocaleString() + ". Sent ↑ and received ↓; header sizes are estimates.";
+    "Counting since " + new Date(stats.since).toLocaleString() + ". Tokens are estimated from prompt and reply text.";
 
   if (activeTab === "visuals") {
     renderInteractive(stats);

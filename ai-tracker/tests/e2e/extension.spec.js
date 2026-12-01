@@ -102,13 +102,14 @@ for (const target of browserTargets()) {
     });
 
     // testing the dashboard and popup
-    test("dashboard and popup expose sent, received, tokens, and sharing", async () => {
+    test("dashboard and popup expose tokens, prompts, and sharing", async () => {
       const dashboard = await openExtensionPage("dashboard.html");
-      await expect(dashboard.getByText("Sent to AI chatbots")).toBeVisible();
-      await expect(dashboard.getByText("Received from AI chatbots")).toBeVisible();
-      await expect(dashboard.getByRole("button", { name: "All bytes" })).toBeVisible();
-      await expect(dashboard.getByRole("button", { name: "Sent", exact: true })).toBeVisible();
-      await expect(dashboard.getByRole("button", { name: "Received", exact: true })).toBeVisible();
+      await expect(dashboard.getByText("estimated tokens in prompts and replies")).toBeVisible();
+      await expect(dashboard.getByText("detected prompts").first()).toBeVisible();
+      await expect(dashboard.getByText("Tokens in prompts")).toBeVisible();
+      await expect(dashboard.getByText("Tokens in replies")).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "Tokens", exact: true })).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "Prompts", exact: true })).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "Send my stats" })).toBeVisible();
       await expect(dashboard.locator("#leadWh")).toBeVisible();
       await expect(dashboard.locator("#leadWater")).toBeVisible();
@@ -116,12 +117,13 @@ for (const target of browserTargets()) {
       await expect(dashboard.getByRole("button", { name: "Electricity" })).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "Water" })).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "CO₂", exact: true })).toBeVisible();
-      await dashboard.getByRole("button", { name: "Received", exact: true }).click();
-      await expect(dashboard.getByRole("button", { name: "Received", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await dashboard.getByRole("button", { name: "Prompts", exact: true }).click();
+      await expect(dashboard.getByRole("button", { name: "Prompts", exact: true })).toHaveAttribute("aria-pressed", "true");
       await dashboard.close();
 
       const popup = await openExtensionPage("popup.html");
-      await expect(popup.getByText("of your web traffic (sent + received) went to AI chatbots")).toBeVisible();
+      await expect(popup.getByText("estimated tokens in prompts and replies")).toBeVisible();
+      await expect(popup.getByText("detected prompts")).toBeVisible();
       await expect(popup.getByRole("button", { name: "Open detailed stats" })).toBeVisible();
       await popup.close();
     });
@@ -198,9 +200,18 @@ for (const target of browserTargets()) {
 
       const posted = JSON.parse(sharedPosts.at(-1) || "null");
       expect(posted.reason).toBe("manual");
-      expect(posted.bytesIn).toEqual(expect.any(Number));
+      expect(posted.tokensIn).toEqual(expect.any(Number));
+      expect(posted.tokensOut).toEqual(expect.any(Number));
+      expect(posted.totalTokens).toEqual(expect.any(Number));
+      expect(posted.prompts).toEqual(expect.any(Number));
+      expect(posted.bytesIn).toBeUndefined();
+      expect(posted.bytesOut).toBeUndefined();
+      expect(posted.totalBytes).toBeUndefined();
       expect(posted.nonAi).toBeUndefined();
       expect(JSON.stringify(posted)).not.toContain('"requests"');
+      expect(JSON.stringify(posted)).not.toContain('"totalBytes"');
+      expect(JSON.stringify(posted)).not.toContain('"bytesIn"');
+      expect(JSON.stringify(posted)).not.toContain('"bytesOut"');
       expect(JSON.stringify(posted).includes("http://")).toBe(false);
       expect(JSON.stringify(posted).includes("https://")).toBe(false);
 
@@ -240,7 +251,8 @@ async function resetStats() {
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Reset counts" }).click();
   await expect(page.locator("#prompts")).toHaveText("0");
-  await expect(page.locator("#aiBytesIn")).toHaveText("0 B");
+  await expect(page.locator("#promptTotal")).toHaveText("0");
+  await expect(page.locator("#tokTotal")).toHaveText("0 tok");
   await page.close();
 }
 

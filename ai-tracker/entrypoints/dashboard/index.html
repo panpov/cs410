@@ -125,15 +125,21 @@
 
     <div class="hero">
       <section class="card">
-        <div class="share" id="share">–</div>
-        <div class="share-label">of your web traffic (sent + received) went to AI chatbot pages</div>
+        <div class="hero-stats">
+          <div>
+            <div class="share" id="share">–</div>
+            <div class="share-label">estimated tokens in prompts and replies</div>
+          </div>
+          <div>
+            <div class="share" id="promptTotal">–</div>
+            <div class="share-label">detected prompts</div>
+          </div>
+        </div>
         <div class="mix" id="mix"></div>
         <div class="mix-legend" id="mixLegend"></div>
         <div class="kpis">
-          <div class="kpi"><div class="n" id="aiBytes">–</div><div class="l">Sent to AI chatbots</div></div>
-          <div class="kpi"><div class="n" id="aiBytesIn">–</div><div class="l">Received from AI chatbots</div></div>
-          <div class="kpi"><div class="n" id="otherBytes">–</div><div class="l">Sent to other websites</div></div>
-          <div class="kpi"><div class="n" id="otherBytesIn">–</div><div class="l">Received from other websites</div></div>
+          <div class="kpi"><div class="n" id="tokIn">–</div><div class="l">Tokens in prompts</div></div>
+          <div class="kpi"><div class="n" id="tokOut">–</div><div class="l">Tokens in replies</div></div>
           <div class="kpi"><div class="n" id="prompts">–</div><div class="l">Detected prompts</div></div>
           <div class="kpi"><div class="n" id="tokTotal">–</div><div class="l">Estimated tokens</div></div>
         </div>
@@ -220,7 +226,7 @@
       </p>
     </details>
 
-    <h2>Traffic over time</h2>
+    <h2>Usage over time</h2>
     <section class="card chart-card">
       <div class="toolbar">
         <div class="seg" id="rangeSeg">
@@ -229,12 +235,8 @@
           <button type="button" data-range="days30">30 days</button>
         </div>
         <div class="seg" id="metricSeg">
-          <button type="button" data-metric="bytes" aria-pressed="true">All bytes</button>
-          <button type="button" data-metric="sent">Sent</button>
-          <button type="button" data-metric="received">Received</button>
-          <button type="button" data-metric="requests">Requests</button>
+          <button type="button" data-metric="tokens" aria-pressed="true">Tokens</button>
           <button type="button" data-metric="prompts">Prompts</button>
-          <button type="button" data-metric="tokens">Tokens</button>
           <button type="button" data-metric="energy">Electricity</button>
           <button type="button" data-metric="water">Water</button>
           <button type="button" data-metric="co2">CO₂</button>
@@ -256,8 +258,8 @@
             <th class="num">Claude</th>
             <th class="num">Prompts</th>
             <th class="num">Tokens</th>
-            <th class="num">Other</th>
-            <th class="num">AI share</th>
+            <th class="num">Input</th>
+            <th class="num">Output</th>
           </tr>
         </thead>
         <tbody id="dayRows"></tbody>
@@ -266,8 +268,8 @@
     <section class="card share-box">
       <h2 style="margin-top:0">Share anonymous totals</h2>
       <p class="sub" style="margin-top:0">
-        Sends one JSON record of aggregate counts (bytes sent and received, requests, prompts,
-        token estimates, and hourly/daily totals) plus a random install id. After the first
+        Sends one JSON record of aggregate counts (prompts, token estimates, environmental
+        estimates, and hourly/daily totals) plus a random install id. After the first
         successful send, the extension uploads once a day automatically until you stop.
         No page URLs, prompt text, or account info.
       </p>
@@ -282,9 +284,8 @@
       </details>
     </section>
     <p class="foot">
-      Bytes sent and received (body plus an HTTP/1.1-style header estimate). Streamed chatbot
-      replies are measured as the page reads them. Traffic is credited to the top-level page.
-      Totals stay on this device unless you share. Reload the chatbot tab after an extension update.
+      Tokens are estimated from prompt and reply text (~4 characters each). Totals stay on this
+      device unless you share. Reload the chatbot tab after an extension update.
     </p>
   </div>
   <script type="module" src="./dashboard.js"></script>

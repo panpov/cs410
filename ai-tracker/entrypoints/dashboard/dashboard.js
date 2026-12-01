@@ -53,7 +53,7 @@ const state = {
   stats: null,
   scenario: "typical",
   range: "hours",
-  metric: "bytes",
+  metric: "tokens",
   hidden: { chatgpt: false, gemini: false, claude: false, other: true },
   isolate: null,
   hovering: false,
@@ -993,14 +993,7 @@ function visibleBots() {
 }
 
 function showOther() {
-  return (
-    !state.isolate &&
-    !state.hidden.other &&
-    (state.metric === "bytes" ||
-      state.metric === "sent" ||
-      state.metric === "received" ||
-      state.metric === "requests")
-  );
+  return false;
 }
 
 function colTotal(period) {
@@ -1093,9 +1086,7 @@ function renderChart() {
   if (!hasAny(series)) {
     empty.hidden = false;
     empty.textContent =
-      state.metric === "prompts" || state.metric === "energy" || state.metric === "water" || state.metric === "co2" || state.metric === "tokens"
-        ? "No prompts detected yet. Ask ChatGPT, Gemini, or Claude something, then refresh. Hourly history starts after this update."
-        : "No traffic in this range yet. Browse as usual; bars fill in as requests are counted.";
+      "No prompts detected yet. Ask ChatGPT, Gemini, or Claude something, then refresh. Hourly history starts after this update.";
   } else {
     empty.hidden = true;
   }
@@ -1104,56 +1095,51 @@ function renderChart() {
 function renderLegend() {
   const el = document.getElementById("legend");
   el.replaceChildren();
-  const items = [
-    ...Object.keys(CHATBOTS).map((bot) => ({ id: bot, name: NAMES[bot], color: COLORS[bot] })),
-    { id: "other", name: "Other sites", color: COLORS.other },
-  ];
+  const items = Object.keys(CHATBOTS).map((bot) => ({ id: bot, name: NAMES[bot], color: COLORS[bot] }));
   for (const item of items) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chip";
-    const pressed = item.id === "other" ? showOther() : visibleBots().includes(item.id);
+    const pressed = visibleBots().includes(item.id);
     btn.setAttribute("aria-pressed", pressed ? "true" : "false");
     btn.innerHTML = `<i class="swatch" style="background:${item.color}"></i>${item.name}`;
     btn.addEventListener("click", () => {
-      if (
-        item.id === "other" &&
-        state.metric !== "bytes" &&
-        state.metric !== "sent" &&
-        state.metric !== "received" &&
-        state.metric !== "requests"
-      )
-        return;
       state.hidden[item.id] = !state.hidden[item.id];
-      if (item.id !== "other") state.isolate = null;
+      state.isolate = null;
       render(state.stats);
     });
     el.appendChild(btn);
   }
 }
 
-function renderBots(stats, total, ai) {
+function renderBots(stats, ai) {
   const bots = document.getElementById("bots");
   bots.replaceChildren();
-  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => trafficBytes(b)));
-  const aiTraffic = trafficBytes(ai);
+  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => {
+    const t = tokensOf(b);
+    return t.in + t.out;
+  }));
+  const aiTok = tokensOf(ai);
+  const aiTotal = aiTok.in + aiTok.out;
   const impact = impactFor(stats, state.scenario);
   for (const [key, bucket] of Object.entries(stats.ai)) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "card bot";
     card.setAttribute("aria-pressed", state.isolate === key ? "true" : "false");
-    const ofAi = aiTraffic ? ((trafficBytes(bucket) / aiTraffic) * 100).toFixed(1) : "0.0";
+    const t = tokensOf(bucket);
+    const botTok = t.in + t.out;
+    const ofAi = aiTotal ? ((botTok / aiTotal) * 100).toFixed(1) : "0.0";
     card.innerHTML = `
       <div class="bot-name"><span class="dot" style="background:${COLORS[key]}"></span>${NAMES[key] || key}</div>
-      <div class="bot-bytes">${fmtBytes(trafficBytes(bucket))}</div>
+      <div class="bot-bytes">${fmtTokens(botTok)}</div>
       <div class="l" style="color:var(--muted);font-size:12px">
-        ${fmtBytes(bucket.bytes)} sent · ${fmtBytes(bucket.bytesIn)} received · ${bucket.requests.toLocaleString()} requests · ${(bucket.prompts || 0).toLocaleString()} prompts · ${ofAi}% of AI traffic
+        ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${(bucket.prompts || 0).toLocaleString()} prompts · ${ofAi}% of AI tokens
       </div>
       <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
         ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
       </div>
-      <div class="hbar"><div style="width:${(trafficBytes(bucket) / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
+      <div class="hbar"><div style="width:${(botTok / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
     `;
     card.addEventListener("click", () => {
       state.isolate = state.isolate === key ? null : key;
@@ -1236,19 +1222,16 @@ function renderImpact(stats) {
   }
 }
 
-function renderMix(stats, ai, total) {
+function renderMix(stats) {
   const mix = document.getElementById("mix");
   const legend = document.getElementById("mixLegend");
   mix.replaceChildren();
   legend.replaceChildren();
-  const parts = [
-    ...Object.keys(CHATBOTS).map((bot) => ({
-      name: NAMES[bot],
-      color: COLORS[bot],
-      v: trafficBytes(stats.ai[bot]),
-    })),
-    { name: "Other sites", color: COLORS.other, v: trafficBytes(stats.nonAi) },
-  ];
+  const parts = Object.keys(CHATBOTS).map((bot) => {
+    const t = tokensOf(stats.ai[bot]);
+    return { name: NAMES[bot], color: COLORS[bot], v: t.in + t.out };
+  });
+  const total = parts.reduce((sum, p) => sum + p.v, 0);
   for (const p of parts) {
     const span = document.createElement("span");
     span.style.background = p.color;
@@ -1309,8 +1292,8 @@ function renderTable(stats) {
   const dayRows = document.getElementById("dayRows");
   dayRows.replaceChildren();
   const withData = days.filter((d) => {
-    const aiB = trafficBytes(sumAi(d.period.ai));
-    return aiB + trafficBytes(d.period.nonAi) > 0;
+    const ai = sumAi(d.period.ai);
+    return (ai.prompts || 0) > 0 || (ai.promptInBytes || 0) > 0 || (ai.promptOutBytes || 0) > 0;
   }).reverse();
   if (!withData.length) {
     const tr = document.createElement("tr");
@@ -1320,18 +1303,20 @@ function renderTable(stats) {
   }
   for (const item of withData) {
     const ai = sumAi(item.period.ai);
-    const other = trafficBytes(item.period.nonAi);
-    const tot = trafficBytes(ai) + other;
+    const tok = (bot) => {
+      const t = tokensOf(bot);
+      return t.in + t.out;
+    };
     const tr = document.createElement("tr");
     tr.innerHTML = `
         <td>${item.key}</td>
-        <td class="num">${fmtBytes(trafficBytes(item.period.ai.chatgpt))}</td>
-        <td class="num">${fmtBytes(trafficBytes(item.period.ai.gemini))}</td>
-        <td class="num">${fmtBytes(trafficBytes(item.period.ai.claude))}</td>
+        <td class="num">${fmtTokens(tok(item.period.ai.chatgpt))}</td>
+        <td class="num">${fmtTokens(tok(item.period.ai.gemini))}</td>
+        <td class="num">${fmtTokens(tok(item.period.ai.claude))}</td>
       <td class="num">${ai.prompts.toLocaleString()}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes))}</td>
-      <td class="num">${fmtBytes(other)}</td>
-      <td class="num">${tot ? ((ai.bytes / tot) * 100).toFixed(2) + "%" : "–"}</td>
+      <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes))}</td>
+      <td class="num">${fmtTokens(bytesToTokens(ai.promptOutBytes))}</td>
     `;
     dayRows.appendChild(tr);
   }
@@ -1341,25 +1326,22 @@ function render(stats, forcePhysicsRebuild = false) {
   stats = ensureShape(stats);
   state.stats = stats;
   const ai = sumAi(stats.ai);
-  const non = stats.nonAi;
-  const total = trafficBytes(ai) + trafficBytes(non);
-  const share = total ? (trafficBytes(ai) / total) * 100 : 0;
+  const tokIn = bytesToTokens(ai.promptInBytes);
+  const tokOut = bytesToTokens(ai.promptOutBytes);
+  const tokTotal = tokIn + tokOut;
 
-  document.getElementById("share").textContent = total ? share.toFixed(1) + "%" : "–";
-  document.getElementById("aiBytes").textContent = fmtBytes(ai.bytes);
-  document.getElementById("aiBytesIn").textContent = fmtBytes(ai.bytesIn);
-  document.getElementById("otherBytes").textContent = fmtBytes(non.bytes);
-  document.getElementById("otherBytesIn").textContent = fmtBytes(non.bytesIn);
+  document.getElementById("share").textContent = tokTotal ? fmtTokens(tokTotal) : "–";
+  document.getElementById("promptTotal").textContent = ai.prompts.toLocaleString();
+  document.getElementById("tokIn").textContent = fmtTokens(tokIn);
+  document.getElementById("tokOut").textContent = fmtTokens(tokOut);
   document.getElementById("prompts").textContent = ai.prompts.toLocaleString();
-  document.getElementById("tokTotal").textContent = fmtTokens(
-    bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes)
-  );
+  document.getElementById("tokTotal").textContent = fmtTokens(tokTotal);
   document.getElementById("since").textContent =
     "Counting since " + new Date(stats.since).toLocaleString() + " · stays on this device unless you share it";
   renderSharePreview(stats);
 
-  renderMix(stats, ai, total);
-  renderBots(stats, total, ai);
+  renderMix(stats);
+  renderBots(stats, ai);
   renderImpact(stats);
   renderTokens(stats);
   renderLegend();
@@ -1378,13 +1360,7 @@ function wireSeg(id, attr, key, forcePhysics = false) {
     for (const b of event.currentTarget.querySelectorAll("button")) {
       b.setAttribute("aria-pressed", b === btn ? "true" : "false");
     }
-    if (
-      key === "metric" &&
-      state.metric !== "bytes" &&
-      state.metric !== "sent" &&
-      state.metric !== "received" &&
-      state.metric !== "requests"
-    ) {
+    if (key === "metric") {
       state.hidden.other = true;
     }
     render(state.stats, forcePhysics);

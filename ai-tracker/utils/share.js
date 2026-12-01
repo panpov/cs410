@@ -28,14 +28,9 @@ function environmentOf(impact) {
 }
 
 function sharedBot(bucket, impact) {
-  const bytesOut = bucket.bytes || 0;
-  const bytesIn = bucket.bytesIn || 0;
   const tokensIn = bytesToTokens(bucket.promptInBytes);
   const tokensOut = bytesToTokens(bucket.promptOutBytes);
   return {
-    totalBytes: bytesOut + bytesIn,
-    bytesIn,
-    bytesOut,
     totalTokens: tokensIn + tokensOut,
     tokensIn,
     tokensOut,
@@ -58,9 +53,6 @@ function sharedTotals(ai, impact) {
   const tokensIn = bytesToTokens(sum.promptInBytes);
   const tokensOut = bytesToTokens(sum.promptOutBytes);
   return {
-    totalBytes: (sum.bytes || 0) + (sum.bytesIn || 0),
-    bytesIn: sum.bytesIn || 0,
-    bytesOut: sum.bytes || 0,
     totalTokens: tokensIn + tokensOut,
     tokensIn,
     tokensOut,

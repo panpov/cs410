@@ -52,13 +52,13 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
     await fixture?.close();
   });
 
-  test("dashboard and popup expose sent, received, tokens, and sharing", async () => {
+  test("dashboard and popup expose tokens, prompts, and sharing", async () => {
     await openExtensionPage("dashboard.html");
-    await textIsVisible("Sent to AI chatbots");
-    await textIsVisible("Received from AI chatbots");
-    await button("All bytes");
-    await button("Sent", true);
-    await button("Received", true);
+    await textIsVisible("estimated tokens in prompts and replies");
+    await textIsVisible("Tokens in prompts");
+    await textIsVisible("Tokens in replies");
+    await button("Tokens", true);
+    await button("Prompts", true);
     await button("Electricity", true);
     await button("Water", true);
     await button("CO₂", true);
@@ -66,11 +66,12 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
     await elementShown(By.css("#leadWh"));
     await elementShown(By.css("#leadWater"));
     await elementShown(By.css("#leadCo2"));
-    await clickButton("Received", true);
-    assert.equal(await buttonAttribute("Received", "aria-pressed"), "true");
+    await clickButton("Prompts", true);
+    assert.equal(await buttonAttribute("Prompts", "aria-pressed"), "true");
 
     await openExtensionPage("popup.html");
-    await textIsVisible("of your web traffic (sent + received) went to AI chatbots");
+    await textIsVisible("estimated tokens in prompts and replies");
+    await textIsVisible("detected prompts");
     await button("Open detailed stats");
   });
 
@@ -137,9 +138,18 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
 
     const posted = JSON.parse(fixture.sharedPosts.at(-1) || "null");
     assert.equal(posted.reason, "manual");
-    assert.equal(typeof posted.bytesIn, "number");
+    assert.equal(typeof posted.tokensIn, "number");
+    assert.equal(typeof posted.tokensOut, "number");
+    assert.equal(typeof posted.totalTokens, "number");
+    assert.equal(typeof posted.prompts, "number");
+    assert.equal(posted.bytesIn, undefined);
+    assert.equal(posted.bytesOut, undefined);
+    assert.equal(posted.totalBytes, undefined);
     assert.equal(posted.nonAi, undefined);
     assert.equal(JSON.stringify(posted).includes('"requests"'), false);
+    assert.equal(JSON.stringify(posted).includes('"totalBytes"'), false);
+    assert.equal(JSON.stringify(posted).includes('"bytesIn"'), false);
+    assert.equal(JSON.stringify(posted).includes('"bytesOut"'), false);
     const text = JSON.stringify(posted);
     assert.equal(text.includes("http://"), false);
     assert.equal(text.includes("https://"), false);
@@ -238,9 +248,9 @@ async function resetStats() {
   await openExtensionPage("dashboard.html");
   await clickConfirm("Reset counts");
   const prompts = await driver.findElement(By.css("#prompts"));
-  const received = await driver.findElement(By.css("#aiBytesIn"));
+  const tokens = await driver.findElement(By.css("#tokTotal"));
   await driver.wait(until.elementTextIs(prompts, "0"), 15000);
-  await driver.wait(until.elementTextIs(received, "0 B"), 15000);
+  await driver.wait(until.elementTextIs(tokens, "0 tok"), 15000);
 }
 
 async function readStats() {

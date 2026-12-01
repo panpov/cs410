@@ -82,6 +82,12 @@
       color: var(--fg);
       box-shadow: 0 1px 3px rgba(24, 40, 64, 0.08);
     }
+    .hero-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 4px;
+    }
     .share {
       font-size: 32px;
       font-weight: 700;
@@ -281,8 +287,16 @@
   <!-- TAB 1: Raw Usage Statistics -->
   <section id="tab-stats" role="tabpanel">
     <div id="summary" role="button" tabindex="0" title="Open detailed stats">
-      <div class="share" id="share">–</div>
-      <div class="label">of your web traffic (sent + received) went to AI chatbots</div>
+      <div class="hero-row">
+        <div>
+          <div class="share" id="share">–</div>
+          <div class="label">estimated tokens in prompts and replies</div>
+        </div>
+        <div>
+          <div class="share" id="promptTotal">–</div>
+          <div class="label">detected prompts</div>
+        </div>
+      </div>
       <div class="meter"><div id="meter"></div></div>
 
       <table>

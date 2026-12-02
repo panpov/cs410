@@ -2,7 +2,9 @@
 // WebSocket bodies. webRequest never receives those streamed bodies on
 // Chrome or Safari. Only byte counts leave this script — not URLs or text.
 import { CHATBOTS, looksLikePrompt, countsAsPrompt } from "@/utils/stats-lib.js";
-import { extractLatestAssistant, extractPromptInput, extractReply, extractReplyBytes, readGeminiChannel, takeStreamText, utf8Length } from "@/utils/reply-text.js";
+import { extractLatestAssistant, extractPromptInput, extractReply, extractReplyBytes, geminiFrameDebug, readGeminiChannel, takeStreamText, utf8Length } from "@/utils/reply-text.js";
+import { bodyShape, debugEnabled } from "@/utils/wire-shape.js";
+import { textFromWire } from "@/utils/wire-text.js";
 
 const MATCHES = [
   "*://chatgpt.com/*",
@@ -36,8 +38,41 @@ export default defineContentScript({
     let assistantText = "";
     let assistantReported = 0;
     let awaitingAssistant = false;
+    let unrecognizedSent = false;
     let recentPrompt = { text: "", at: 0 };
     const geminiStreams = new Set();
+
+    // Dev switch: set window.__aiTrafficDebug = true in the page console.
+    // Nothing is stored, and the log is keys and lengths only.
+    function debugWire(direction, transport, url, method, contentType, body, recognized) {
+      if (!debugEnabled() || (bot !== "claude" && bot !== "gemini")) return;
+      let path = "";
+      try {
+        path = new URL(url || "", location.href).pathname;
+      } catch {
+        path = "";
+      }
+      if (/\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|map|mp4|webm)$/i.test(path)) return;
+      console.info(
+        `[ai-traffic-debug] ${direction} ${transport} ${method || "-"} ${path} type=${contentType || "-"} recognized=${recognized || "-"} shape=${bodyShape(body)}`
+      );
+    }
+
+    function noteUnrecognized(byteSize) {
+      if (bot !== "claude" && bot !== "gemini") return;
+      if (!awaitingAssistant || unrecognizedSent || assistantReported) return;
+      if (!byteSize || byteSize < 80) return;
+      unrecognizedSent = true;
+      report({
+        receivedBody: 0,
+        hasContentLength: true,
+        wsSent: 0,
+        wsReceived: 0,
+        promptInTextBytes: 0,
+        promptOutTextBytes: 0,
+        unrecognizedReply: 1,
+      });
+    }
 
     function notePrompt(bytes) {
       if (!bytes) return;
@@ -47,9 +82,12 @@ export default defineContentScript({
         } catch {
           xhr.__replyCursor = 0;
         }
+        xhr.__geminiSawAnswer = false;
+        xhr.__geminiMaxFrame = 0;
       }
       assistantText = "";
       assistantReported = 0;
+      unrecognizedSent = false;
       awaitingAssistant = true;
       report({
         receivedBody: 0,
@@ -63,10 +101,33 @@ export default defineContentScript({
 
     function noteAssistantText(next) {
       if (!awaitingAssistant || !next) return;
-      if (!assistantText || next.startsWith(assistantText)) assistantText = next;
-      else if (next.length > assistantText.length && next.includes(assistantText)) assistantText = next;
-      else if (!assistantText.includes(next)) assistantText += next;
+      if (unrecognizedSent) {
+        unrecognizedSent = false;
+        report({
+          receivedBody: 0,
+          hasContentLength: true,
+          wsSent: 0,
+          wsReceived: 0,
+          promptInTextBytes: 0,
+          promptOutTextBytes: 0,
+          unrecognizedReply: -1,
+        });
+      }
+      let branch = "ignore";
+      if (!assistantText || next.startsWith(assistantText)) {
+        branch = "replace";
+        assistantText = next;
+      } else if (next.length > assistantText.length && next.includes(assistantText)) {
+        branch = "contains";
+        assistantText = next;
+      } else if (!assistantText.includes(next)) {
+        branch = "APPEND";
+        assistantText += next;
+      }
       const total = utf8Length(assistantText);
+      if (debugEnabled() && bot === "gemini") {
+        console.info(`[ai-traffic-debug] gemini-merge branch=${branch} next=${utf8Length(next)} total=${total}`);
+      }
       const delta = total - assistantReported;
       if (delta <= 0) return;
       assistantReported = total;
@@ -159,15 +220,25 @@ export default defineContentScript({
       }
       const cursor = xhr.__replyCursor || 0;
       if (!text || cursor > text.length) return;
-      const read = readGeminiChannel(text.slice(cursor));
+      const slice = text.slice(cursor);
+      if (debugEnabled() && bot === "gemini") {
+        for (const line of geminiFrameDebug(slice)) {
+          console.info(`[ai-traffic-debug] ${line.startsWith("size=") ? "gemini-frame " + line : line}`);
+        }
+      }
+      const read = readGeminiChannel(slice);
       if ((xhr.__replyCursor || 0) === cursor) xhr.__replyCursor = cursor + read.consumed;
-      if (read.text) noteAssistantText(read.text);
+      if (read.maxFrame > (xhr.__geminiMaxFrame || 0)) xhr.__geminiMaxFrame = read.maxFrame;
+      if (read.text) {
+        xhr.__geminiSawAnswer = true;
+        noteAssistantText(read.text);
+      }
     }
 
     // extract bytes from the body of a request
     async function describeBody(body) {
       if (body == null) return { bytes: 0, text: "" };
-      if (typeof body === "string") return { bytes: utf8Length(body), text: body };
+      if (typeof body === "string") return { bytes: utf8Length(body), text: await textFromWire(body) };
       if (body instanceof URLSearchParams) {
         const text = body.toString();
         return { bytes: utf8Length(text), text };
@@ -181,16 +252,14 @@ export default defineContentScript({
         return { bytes: utf8Length(text), text };
       }
       if (typeof Blob !== "undefined" && body instanceof Blob) {
-        const text = await body.text();
-        return { bytes: body.size, text };
+        const raw = new Uint8Array(await body.arrayBuffer());
+        return { bytes: body.size, text: await textFromWire(raw) };
       }
       if (body instanceof ArrayBuffer) {
-        const text = new TextDecoder().decode(body);
-        return { bytes: body.byteLength, text };
+        return { bytes: body.byteLength, text: await textFromWire(body) };
       }
       if (ArrayBuffer.isView(body)) {
-        const text = new TextDecoder().decode(body);
-        return { bytes: body.byteLength, text };
+        return { bytes: body.byteLength, text: await textFromWire(body) };
       }
       return { bytes: 0, text: "" };
     }
@@ -246,6 +315,7 @@ export default defineContentScript({
 
     function observeFetch(url, method, preview, response, copy) {
       const recognized = extractPromptInput(preview.text).recognized;
+      debugWire("request", "fetch", url, method, "", preview.text, recognized ? "prompt" : "no");
       noteUserPrompt(preview.text, url, method);
 
       let contentLength = NaN;
@@ -273,8 +343,17 @@ export default defineContentScript({
           promptOutTextBytes: 0,
         });
       }).then(({ text, bytes }) => {
+        let type = "";
+        try {
+          type = response.headers.get("content-type") || "";
+        } catch {
+          type = "";
+        }
+        const assistant = wantText ? replyFromTransport(url, text, bytes) : "";
+        debugWire("response", "fetch", url, method, type, text, assistant ? "reply" : "no");
         if (!wantText) return;
-        noteAssistantText(replyFromTransport(url, text, bytes));
+        if (assistant) noteAssistantText(assistant);
+        else noteUnrecognized(bytes);
       }).catch(() => {});
     }
 
@@ -327,18 +406,18 @@ export default defineContentScript({
     };
     XMLHttpRequest.prototype.send = function (body) {
       const meta = this.__aiMeter || { method: "GET", url: "" };
-      if (typeof body === "string") {
-        meta.bodyText = body;
-        noteUserPrompt(body, meta.url, meta.method);
-      } else if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
-        meta.bodyText = body.toString();
-        noteUserPrompt(meta.bodyText, meta.url, meta.method);
-      }
       describeBody(body instanceof ReadableStream ? null : body).then((preview) => {
         meta.bodyText = preview.text;
-        if (typeof body !== "string" && !(typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams)) {
-          noteUserPrompt(preview.text, meta.url, meta.method);
-        }
+        noteUserPrompt(preview.text, meta.url, meta.method);
+        debugWire(
+          "request",
+          "xhr",
+          meta.url,
+          meta.method,
+          "",
+          preview.text,
+          extractPromptInput(preview.text).recognized ? "prompt" : "no"
+        );
       }).catch(() => {});
 
       this.__aiMeterSeen = 0;
@@ -380,6 +459,9 @@ export default defineContentScript({
         } catch {
           /* response may be unreadable */
         }
+        if (debugEnabled() && bot === "gemini" && /processsession|streamgenerate|generatecontent/i.test(meta.url || "")) {
+          console.info(`[ai-traffic-debug] gemini-total bytes=${assistantReported}`);
+        }
       }, { once: true });
       return nativeSend.apply(this, arguments);
     };
@@ -414,14 +496,27 @@ export default defineContentScript({
         const assistant = detail
           ? extractLatestAssistant(text)
           : (extractReply(text).text || (raw ? extractReplyBytes(raw) : ""));
-        noteAssistantText(assistant);
+        let type = "";
+        try {
+          type = xhr.getResponseHeader("content-type") || "";
+        } catch {
+          type = "";
+        }
+        debugWire("response", "xhr", meta.url, meta.method, type, text, assistant ? "reply" : "no");
+        if (assistant) noteAssistantText(assistant);
+        else noteUnrecognized(byteCount || utf8Length(text || ""));
       };
 
       if (type === "" || type === "text") {
         const text = xhr.responseText || "";
         const total = utf8Length(text);
         const delta = Math.max(0, total - (xhr.__aiMeterSeen || 0));
-        if (geminiStream) takeGeminiReply(xhr);
+        if (geminiStream) {
+          takeGeminiReply(xhr);
+          // A finished stream of real frames with no answer leaf means the
+          // field path moved. The dashboard counter is the signal; bytes stay 0.
+          if (!xhr.__geminiSawAnswer) noteUnrecognized(xhr.__geminiMaxFrame || 0);
+        }
         emit(delta, wantText && !geminiStream ? text : "", null);
         return;
       }
@@ -450,7 +545,7 @@ export default defineContentScript({
       const ws = protocols === undefined
         ? new NativeWebSocket(url)
         : new NativeWebSocket(url, protocols);
-      watchSocket(ws);
+      watchSocket(ws, absoluteUrl(url));
       return ws;
     }
     MeteredWebSocket.prototype = NativeWebSocket.prototype;
@@ -460,11 +555,32 @@ export default defineContentScript({
     MeteredWebSocket.CLOSED = NativeWebSocket.CLOSED;
     window.WebSocket = MeteredWebSocket;
 
-    function watchSocket(ws) {
+    function watchSocket(ws, url) {
       // Presence and subscribe frames keep the socket open. Frames that carry
       // the handoff SSE are one stream, so path inheritance survives frame
       // boundaries. Those frames are the reply bytes.
       let stream = "";
+      try {
+        const nativeSend = ws.send;
+        ws.send = function (data) {
+          payloadText(data).then((info) => {
+            if (!info) return;
+            debugWire(
+              "request",
+              "websocket",
+              url,
+              "POST",
+              "",
+              info.text,
+              info.text && extractPromptInput(info.text).recognized ? "prompt" : "no"
+            );
+            if (info.text) noteUserPrompt(info.text, url, "POST");
+          }).catch(() => {});
+          return nativeSend.call(ws, data);
+        };
+      } catch {
+        /* send stays the browser's own method */
+      }
       ws.addEventListener("message", (event) => {
         payloadText(event.data).then((info) => {
           if (!info) return;
@@ -478,9 +594,10 @@ export default defineContentScript({
             text = extractReply(info.text).text;
           }
           if (!text && info.raw) text = extractReplyBytes(info.raw);
-          if (!text) return;
-          noteAssistantText(text);
-          if (!info.bytes) return;
+          debugWire("response", "websocket", url, "POST", "", info.text, text ? "reply" : "no");
+          if (text) noteAssistantText(text);
+          else noteUnrecognized(info.bytes);
+          if (!text || !info.bytes) return;
           report({
             receivedBody: 0,
             hasContentLength: true,
@@ -532,7 +649,17 @@ export default defineContentScript({
         raw += "data: " + piece + "\n";
         if (raw.length > 2_000_000) raw = raw.slice(-1_000_000);
         const reply = extractReply(raw);
+        debugWire(
+          "response",
+          "eventsource",
+          source.url || "",
+          "GET",
+          "text/event-stream",
+          piece,
+          reply.recognized && reply.text ? "reply" : "no"
+        );
         if (reply.recognized && reply.text) noteAssistantText(reply.text);
+        else noteUnrecognized(utf8Length(piece));
         report({
           receivedBody: utf8Length(piece),
           hasContentLength: false,

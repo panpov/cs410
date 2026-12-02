@@ -65,6 +65,11 @@ test("only completion calls count as prompts", () => {
   assert.equal(looksLikePrompt("claude", "https://claude.ai/api/organizations/o/chat_conversations", "POST"), false);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/api/chat_conversations/1/completion", "POST"), true);
   assert.equal(looksLikePrompt("claude", "https://claude.ai/api/organizations/o/chat_conversations/1/retry_completion", "POST"), true);
+  assert.equal(looksLikePrompt("claude", "https://claude.ai/api/organizations/o/conversations/abc/messages", "POST"), true);
+  assert.equal(looksLikePrompt("claude", "https://claude.ai/api/sessions/abc/send", "POST"), true);
+  assert.equal(looksLikePrompt("claude", "https://claude.ai/api/cowork/abc/messages", "POST"), true);
+  assert.equal(countsAsPrompt("claude", "wss://claude.ai/api/ws", "POST", true), true);
+  assert.equal(countsAsPrompt("claude", "wss://claude.ai/api/ws", "POST", false), false);
   assert.equal(looksLikePrompt(null, "https://chatgpt.com/backend-api/conversation", "POST"), false);
 });
 

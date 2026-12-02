@@ -19,7 +19,7 @@ const COLORS = {
 const INFERENCE_HINTS = {
   chatgpt: ["/backend-api/conversation", "/backend-api/f/conversation", "/backend-anon/conversation", "/backend-alt/conversation"],
   gemini: ["streamgenerate", "generatecontent", "processsession"],
-  claude: ["/completion", "append_message", "/v1/messages", "retry_completion"],
+  claude: ["/completion", "append_message", "/v1/messages", "retry_completion", "/conversations/", "/sessions/", "/cowork/"],
 };
 
 const DAY_KEEP = 30;
@@ -65,7 +65,15 @@ const IMPACT_SCENARIOS = {
 };
 
 function emptyBot() {
-  return { bytes: 0, bytesIn: 0, requests: 0, prompts: 0, promptInBytes: 0, promptOutBytes: 0 };
+  return {
+    bytes: 0,
+    bytesIn: 0,
+    requests: 0,
+    prompts: 0,
+    promptInBytes: 0,
+    promptOutBytes: 0,
+    unrecognizedReplies: 0,
+  };
 }
 
 function emptyAi() {
@@ -89,6 +97,7 @@ function ensureBot(bucket) {
   bucket.prompts = bucket.prompts || 0;
   bucket.promptInBytes = bucket.promptInBytes || 0;
   bucket.promptOutBytes = bucket.promptOutBytes || 0;
+  bucket.unrecognizedReplies = bucket.unrecognizedReplies || 0;
   return bucket;
 }
 
@@ -149,9 +158,7 @@ function looksLikePrompt(bot, url, method) {
   if (bot === "chatgpt") {
     return /^\/backend-(?:api|alt|anon)\/(?:f\/)?conversation\/?$/.test(path);
   }
-  if (bot === "claude") {
-    return /\/(?:retry_)?completion\/?$/.test(path) || path.includes("append_message") || path.includes("/v1/messages");
-  }
+  if (bot === "claude") return claudeTurnPath(path);
   if (bot === "gemini") {
     const haystack = path + search;
     // StreamGenerate is the older web RPC. processSession is the WebChannel
@@ -161,12 +168,31 @@ function looksLikePrompt(bot, url, method) {
   return false;
 }
 
-// Conversation URL, and for Gemini a body that actually holds the user turn.
+// Completion-style paths, plus conversation/session/cowork sends. Creating the
+// chat_conversations collection is not a turn; the legacy tests keep that out.
+function claudeTurnPath(path) {
+  if (/\/(?:retry_)?completion\/?$/.test(path) || path.includes("append_message") || path.includes("/v1/messages")) {
+    return true;
+  }
+  if (/\/(?:conversations?|sessions?|cowork)\/[^/]+\/(?:messages?|send|turn|generate|complete|stream|prompt|chat)(?:\/|$)/.test(path)) {
+    return true;
+  }
+  if (/\/(?:sessions?|conversations?)\/?$/.test(path) && !/chat_conversations\/?$/.test(path)) return true;
+  return false;
+}
+
+// Some Claude sockets use a short path and put the turn in the frame body.
+function claudeSocketPath(path) {
+  return /\/(?:ws|websocket|socket|realtime)(?:\/|$)/.test(path);
+}
+
 // Gemini heartbeats and batchexecute sync calls reuse similar JSON, so a
-// recognized body on some other URL is not a send.
+// recognized body on some other URL is not a send. A Claude socket with a
+// recognized user turn counts even when the path is only /ws.
 function countsAsPrompt(bot, url, method, bodyRecognized) {
   const m = (method || "GET").toUpperCase();
   if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
+  if (bot === "claude" && bodyRecognized && claudeSocketPath(requestPath(url).path)) return true;
   if (!looksLikePrompt(bot, url, method)) return false;
   if (bot === "gemini") return !!bodyRecognized;
   return true;
@@ -230,6 +256,18 @@ function recordPromptIO(stats, bot, inBytes, outBytes) {
 function recordPrompt(stats, bot) {
   if (!bot) return;
   withPeriods(stats, (bucket) => addPrompt(bucket, bot));
+}
+
+// A completion-sized body arrived and none of the known reply shapes matched.
+// The count is local only; the share payload does not include it.
+function recordUnrecognized(stats, bot, delta) {
+  if (!bot || !delta) return;
+  withPeriods(stats, (bucket) => {
+    const target = bucket.ai[bot];
+    if (!target) return;
+    const next = (target.unrecognizedReplies || 0) + delta;
+    target.unrecognizedReplies = next > 0 ? next : 0;
+  });
 }
 
 function recordReceived(stats, bot, bytes) {
@@ -409,6 +447,7 @@ export {
   record,
   recordPromptIO,
   recordPrompt,
+  recordUnrecognized,
   recordReceived,
   addByteTotals,
   trafficBytes,

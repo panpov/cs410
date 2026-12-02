@@ -1137,6 +1137,9 @@ function renderBots(stats, ai) {
         ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${(bucket.prompts || 0).toLocaleString()} prompts · ${ofAi}% of AI tokens
       </div>
       <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
+        ${(bucket.unrecognizedReplies || 0).toLocaleString()} responses seen but unrecognized
+      </div>
+      <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
         ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
       </div>
       <div class="hbar"><div style="width:${(botTok / maxBot) * 100}%;background:${COLORS[key]}"></div></div>

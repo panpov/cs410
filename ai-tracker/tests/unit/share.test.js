@@ -46,6 +46,7 @@ test("shared record is aggregate totals with a reason, and no addresses", { skip
   assert.equal(text.includes('"totalBytes"'), false);
   assert.equal(text.includes('"bytesIn"'), false);
   assert.equal(text.includes('"bytesOut"'), false);
+  assert.equal(text.includes("unrecognized"), false);
   assert.equal(text.includes("http://"), false);
   assert.equal(text.includes("https://"), false);
   const day = Object.values(body.days)[0];

@@ -101,12 +101,21 @@ function opsFromValue(value, ops, depth) {
       const chunks = candidate && candidate.content && candidate.content.parts;
       if (!Array.isArray(chunks)) continue;
       for (const part of chunks) {
-        if (part && typeof part.text === "string" && part.text) {
-          pushOp(ops, "auto", part.text);
-          matched = true;
-        }
+        // Thoughts and tool parts are not the visible answer. The first text
+        // part is the one the web UI shows.
+        if (!part || part.thought || typeof part.text !== "string" || !part.text) continue;
+        pushOp(ops, "auto", part.text);
+        matched = true;
+        break;
       }
     }
+    if (matched) return true;
+  }
+
+  const block = value.content_block;
+  if (block && block.type === "text" && typeof block.text === "string" && block.text) {
+    pushOp(ops, "add", block.text);
+    return true;
   }
 
   if (Array.isArray(value.content)) {
@@ -120,6 +129,17 @@ function opsFromValue(value, ops, depth) {
 
   if (value.v && typeof value.v === "object") {
     matched = opsFromValue(value.v, ops, depth + 1) || matched;
+  }
+
+  // Claude's newer streams wrap the same delta in event/data/payload/item/response.
+  // Only walk those when this object itself was not already a known reply.
+  if (!matched) {
+    for (const key of ["data", "payload", "item", "response", "event"]) {
+      const inner = value[key];
+      if (inner == null || inner === value) continue;
+      if (typeof inner !== "string" && typeof inner !== "object") continue;
+      if (opsFromValue(inner, ops, depth + 1)) return true;
+    }
   }
 
   return matched;
@@ -395,13 +415,16 @@ function takeStreamText(raw) {
 function extractReply(raw) {
   const gpt = chatgptReplyText(raw);
   if (gpt) return { text: gpt, recognized: true };
+  // Known shapes win in order. The longest string was pulling in thoughts,
+  // sources, and the echoed prompt whenever those happened to be longer.
   const channel = readGeminiChannel(raw).text;
+  if (channel) return { text: channel, recognized: true };
+  const gemini = geminiReplyText(raw);
+  if (gemini) return { text: gemini, recognized: true };
   const ops = opsFromRaw(raw);
   const generic = ops.length ? mergeOps(ops) : "";
-  const gemini = geminiReplyText(raw);
-  const best = [channel, gemini, generic].reduce((longest, piece) => (piece && piece.length > longest.length ? piece : longest), "");
-  if (!best) return { text: "", recognized: false };
-  return { text: best, recognized: true };
+  if (!generic) return { text: "", recognized: false };
+  return { text: generic, recognized: true };
 }
 
 // GET /backend-api/conversation/{id} after a handoff. current_node is the
@@ -492,39 +515,56 @@ function textIfPrintable(bytes) {
   }
 }
 
-function protoStrings(bytes, depth, out) {
-  if (depth > 6 || !bytes || bytes.length > 2_000_000 || out.length > 80) return;
+// Same cap with or without the debug flag. A lower cap dropped real answer
+// leaves once a frame carried the static suggestion lists.
+const PROTO_STRING_CAP = 400;
+const PROTO_LEAF_CAP = 400;
+
+function warnLeafCap(kind, cap) {
+  console.warn(`[ai-traffic] ${kind} leaf cap reached (${cap})`);
+}
+
+function protoStrings(bytes, depth, out, state) {
+  const top = !state;
+  if (top) state = { cap: PROTO_STRING_CAP, hit: false };
+  if (depth > 6 || !bytes || bytes.length > 2_000_000 || out.length >= state.cap) {
+    if (out.length >= state.cap) state.hit = true;
+    if (top && state.hit) warnLeafCap("protoStrings", PROTO_STRING_CAP);
+    return;
+  }
   let i = 0;
-  while (i < bytes.length && out.length < 80) {
+  while (i < bytes.length && out.length < state.cap) {
     const tag = readVarint(bytes, i);
-    if (!tag || tag[0] < 8) return;
+    if (!tag || tag[0] < 8) break;
     i = tag[1];
     const wire = tag[0] & 7;
     if (wire === 0) {
       const next = readVarint(bytes, i);
-      if (!next) return;
+      if (!next) break;
       i = next[1];
     } else if (wire === 1) {
-      if (i + 8 > bytes.length) return;
+      if (i + 8 > bytes.length) break;
       i += 8;
     } else if (wire === 5) {
-      if (i + 4 > bytes.length) return;
+      if (i + 4 > bytes.length) break;
       i += 4;
     } else if (wire === 2) {
       const len = readVarint(bytes, i);
-      if (!len) return;
+      if (!len) break;
       i = len[1];
       const size = len[0];
-      if (size < 0 || i + size > bytes.length) return;
+      if (size < 0 || i + size > bytes.length) break;
       const slice = bytes.subarray(i, i + size);
       i += size;
       const text = textIfPrintable(slice);
       if (text) out.push(text);
-      if (slice.length > 1) protoStrings(slice, depth + 1, out);
+      if (slice.length > 1) protoStrings(slice, depth + 1, out, state);
     } else {
-      return;
+      break;
     }
   }
+  if (i < bytes.length && out.length >= state.cap) state.hit = true;
+  if (top && state.hit) warnLeafCap("protoStrings", PROTO_STRING_CAP);
 }
 
 function decodeBase64(value) {
@@ -548,7 +588,7 @@ function embeddedTexts(raw) {
   if (bytes) protoStrings(bytes, 0, out);
   const pattern = /[A-Za-z0-9+/_-]{80,}={0,2}/g;
   let match;
-  while ((match = pattern.exec(text)) && out.length < 80) {
+  while ((match = pattern.exec(text)) && out.length < PROTO_STRING_CAP) {
     const decoded = decodeBase64(match[0]);
     if (!decoded) continue;
     const asText = textIfPrintable(decoded);
@@ -570,16 +610,58 @@ function isMetadataText(text) {
   return !/[A-Za-z0-9]/.test(value);
 }
 
+// True only when every byte is a well-formed field: known wire types, lengths
+// that fit, and nothing left over. A sentence that merely starts like a tag
+// fails this and stays one leaf.
+function strictMessage(view) {
+  if (!view || view.length < 2) return false;
+  let index = 0;
+  let fields = 0;
+  while (index < view.length) {
+    const tag = readVarint(view, index);
+    if (!tag || tag[0] < 8) return false;
+    const wire = tag[0] & 7;
+    if (wire !== 0 && wire !== 1 && wire !== 2 && wire !== 5) return false;
+    index = tag[1];
+    if (wire === 0) {
+      const next = readVarint(view, index);
+      if (!next) return false;
+      index = next[1];
+    } else if (wire === 1) {
+      if (index + 8 > view.length) return false;
+      index += 8;
+    } else if (wire === 5) {
+      if (index + 4 > view.length) return false;
+      index += 4;
+    } else {
+      const len = readVarint(view, index);
+      if (!len) return false;
+      index = len[1];
+      const size = len[0];
+      if (size < 0 || index + size > view.length) return false;
+      index += size;
+    }
+    fields += 1;
+  }
+  return fields > 0 && index === view.length;
+}
+
 // Leaf strings with their field path. A printable parent is not a leaf when
 // the bytes are themselves a protobuf message, which is how the user text is
-// wrapped inside processSession.
+// wrapped inside processSession. Nested slices are messages only when a strict
+// parse consumes them; the top-level buffer is still walked as a message.
 function protoLeaves(bytes) {
+  const cap = PROTO_LEAF_CAP;
   const out = [];
+  let hitCap = false;
   function walk(view, path, depth) {
-    if (depth > 8 || !view || !view.length || out.length > 100) return false;
+    if (depth > 8 || !view || !view.length || out.length >= cap) {
+      if (out.length >= cap) hitCap = true;
+      return false;
+    }
     let index = 0;
     let parsed = false;
-    while (index < view.length && out.length < 100) {
+    while (index < view.length && out.length < cap) {
       const tag = readVarint(view, index);
       if (!tag || tag[0] < 8) return parsed;
       index = tag[1];
@@ -609,9 +691,9 @@ function protoLeaves(bytes) {
         index += size;
         parsed = true;
         const before = out.length;
-        if (slice.length > 1) walk(slice, nextPath, depth + 1);
-        // A user sentence can start with a byte that looks like a protobuf tag.
-        // Keep the printable text when the nested walk found no string of its own.
+        // Descend only when the slice is a complete message. Answer text that
+        // starts with a tag-like byte otherwise becomes a short nested child.
+        if (slice.length > 1 && strictMessage(slice)) walk(slice, nextPath, depth + 1);
         if (out.length === before) {
           const text = textIfPrintable(slice);
           if (text && text.trim()) out.push({ path: nextPath, text: text.trim() });
@@ -620,9 +702,11 @@ function protoLeaves(bytes) {
         return parsed;
       }
     }
+    if (index < view.length && out.length >= cap) hitCap = true;
     return parsed;
   }
   walk(bytes, "", 0);
+  if (hitCap) warnLeafCap("protoLeaves", PROTO_LEAF_CAP);
   return out;
 }
 
@@ -641,16 +725,20 @@ function userSlot(leaves) {
   return "";
 }
 
-// The backchannel repeats the visible answer at *.5.2.1. Another copy lives
-// beside it; counting both would double the output tokens.
+// Visible answer, then its mirror. Known paths skip the metadata filter so a
+// short answer is not dropped.
+const ANSWER_LEAF = /(?:^|\.)4\.4\.5\.2\.1$/;
+const ANSWER_MIRROR = /(?:^|\.)4\.4\.27\.1\.2\.3$/;
+
+function leavesOn(leaves, pattern) {
+  return leaves.filter((leaf) => leaf && leaf.text && leaf.text.length <= 200_000 && pattern.test(leaf.path));
+}
+
 function replySlot(leaves) {
-  const usable = usableLeaves(leaves);
-  const preferred = usable.filter((leaf) => leaf.path.endsWith("5.2.1"));
-  const pool = preferred.length
-    ? preferred
-    : usable.filter((leaf) => leaf.text.includes(" ") || leaf.text.length <= 80);
-  if (!pool.length) return "";
-  return pool.reduce((best, leaf) => (leaf.text.length >= best.length ? leaf.text : best), "");
+  const primary = leavesOn(leaves, ANSWER_LEAF);
+  const chosen = primary.length ? primary : leavesOn(leaves, ANSWER_MIRROR);
+  if (!chosen.length) return "";
+  return chosen.reduce((best, leaf) => (leaf.text.length >= best.length ? leaf.text : best), "");
 }
 
 function promptFromEncoded(value) {
@@ -690,9 +778,43 @@ function geminiPromptText(bodyText) {
   return findGeminiPrompt(text, 0);
 }
 
+function contentBlockText(value) {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value.map((block) => {
+    if (typeof block === "string") return block;
+    if (block && block.type === "text" && typeof block.text === "string") return block.text;
+    if (block && typeof block.text === "string" && block.type == null) return block.text;
+    return "";
+  }).join("");
+}
+
+function turnFromMessage(item) {
+  if (!item || typeof item !== "object") return "";
+  if (typeof item.content === "string") return item.content;
+  if (item.content && Array.isArray(item.content.parts)) return item.content.parts.map(partText).join("");
+  const blocks = contentBlockText(item.content);
+  if (blocks) return blocks;
+  if (Array.isArray(item.parts)) return item.parts.map(partText).join("");
+  if (typeof item.text === "string") return item.text;
+  if (typeof item.input === "string") return item.input;
+  return contentBlockText(item.input);
+}
+
 function userTurnText(parsed) {
-  if (!parsed || typeof parsed !== "object") return "";
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
   if (typeof parsed.prompt === "string" && parsed.prompt.trim()) return parsed.prompt;
+  const promptBlocks = contentBlockText(parsed.prompt);
+  if (promptBlocks.trim()) return promptBlocks;
+  if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message;
+  if (parsed.message && typeof parsed.message === "object") {
+    const fromMessage = turnFromMessage(parsed.message);
+    if (fromMessage.trim()) return fromMessage;
+  }
+  if (typeof parsed.input === "string" && parsed.input.trim()) return parsed.input;
+  const inputBlocks = contentBlockText(parsed.input);
+  if (inputBlocks.trim()) return inputBlocks;
+  if (typeof parsed.text === "string" && parsed.text.trim() && !parsed.messages && !parsed.contents) return parsed.text;
   const list = Array.isArray(parsed.messages) ? parsed.messages : Array.isArray(parsed.contents) ? parsed.contents : null;
   if (!list) return "";
   let text = "";
@@ -700,10 +822,8 @@ function userTurnText(parsed) {
     if (!item || typeof item !== "object") continue;
     const role = item.role || (item.author && item.author.role) || "";
     if (role && role !== "user" && role !== "human") continue;
-    if (typeof item.content === "string") text = item.content;
-    else if (item.content && Array.isArray(item.content.parts)) text = item.content.parts.map(partText).join("");
-    else if (Array.isArray(item.parts)) text = item.parts.map(partText).join("");
-    else if (typeof item.text === "string") text = item.text;
+    const piece = turnFromMessage(item);
+    if (piece) text = piece;
   }
   return text;
 }
@@ -739,13 +859,35 @@ function replyInFrame(payload) {
   return state.best;
 }
 
+function commonPrefixLength(a, b) {
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  return i;
+}
+
+// WebChannel frames repeat the whole answer so far. A later snapshot replaces
+// the earlier one. Short pieces that do not overlap stay deltas and append.
 function mergeSnapshots(parts) {
   let acc = "";
   for (const next of parts) {
     if (!next) continue;
-    if (!acc || next.startsWith(acc)) acc = next;
-    else if (next.length > acc.length && next.includes(acc)) acc = next;
-    else if (!acc.includes(next)) acc += next;
+    if (!acc) {
+      acc = next;
+      continue;
+    }
+    if (next === acc || acc.startsWith(next)) continue;
+    if (next.startsWith(acc) || (next.length >= acc.length && next.includes(acc))) {
+      acc = next;
+      continue;
+    }
+    const shared = commonPrefixLength(acc, next);
+    const shorter = Math.min(acc.length, next.length);
+    if (shorter >= 8 && shared >= Math.ceil(shorter * 0.6)) {
+      if (next.length >= acc.length) acc = next;
+      continue;
+    }
+    if (!acc.includes(next)) acc += next;
   }
   return acc;
 }
@@ -758,6 +900,7 @@ function readGeminiChannel(raw) {
   const parts = [];
   let index = 0;
   let consumed = 0;
+  let maxFrame = 0;
   while (index < text.length) {
     const nl = text.indexOf("\n", index);
     if (nl < 0) break;
@@ -770,12 +913,132 @@ function readGeminiChannel(raw) {
     const size = Number(lenText);
     const start = nl + 1;
     if (!Number.isFinite(size) || size < 0 || start + size > text.length) break;
+    if (size > maxFrame) maxFrame = size;
     const reply = replyInFrame(text.slice(start, start + size));
     if (reply) parts.push(reply);
     index = start + size;
     consumed = index;
   }
-  return { text: mergeSnapshots(parts), consumed };
+  return { text: mergeSnapshots(parts), consumed, maxFrame };
+}
+
+function countWrbNodes(node, depth) {
+  if (depth > 8 || node == null) return 0;
+  if (typeof node === "string") {
+    const trimmed = node.trim();
+    if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
+      try {
+        return countWrbNodes(JSON.parse(trimmed), depth + 1);
+      } catch {
+        return 0;
+      }
+    }
+    return 0;
+  }
+  if (!Array.isArray(node)) return 0;
+  let count = node[0] === "wrb.fr" ? 1 : 0;
+  for (const item of node) count += countWrbNodes(item, depth + 1);
+  return count;
+}
+
+function collectProtoLeafSizes(node, depth, out) {
+  if (depth > 8 || node == null) return;
+  if (typeof node === "string") {
+    if (node.length >= 16 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(node)) {
+      const bytes = decodeBase64(node);
+      if (bytes) {
+        for (const leaf of protoLeaves(bytes)) {
+          if (leaf && leaf.path && leaf.text) out.push({ path: leaf.path, len: leaf.text.length, text: leaf.text });
+        }
+      }
+    }
+    const trimmed = node.trim();
+    if (trimmed.length > 1 && (trimmed[0] === "[" || trimmed[0] === "{")) {
+      try {
+        collectProtoLeafSizes(JSON.parse(trimmed), depth + 1, out);
+      } catch {
+        /* not nested json */
+      }
+    }
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectProtoLeafSizes(item, depth + 1, out);
+  }
+}
+
+const GROUP_PREFIX = "2.7.1.4.4";
+
+function probeList() {
+  const raw = globalThis.__aiTrafficProbe;
+  if (typeof raw === "string") return raw ? [raw] : [];
+  if (Array.isArray(raw)) return raw.filter((item) => typeof item === "string" && item);
+  return [];
+}
+
+function underGroup(path) {
+  return path === GROUP_PREFIX || path.startsWith(GROUP_PREFIX + ".");
+}
+
+// One summary per complete WebChannel frame. Paths and lengths only.
+// The per-path length lists are debug-only; production calls return immediately.
+function geminiFrameDebug(raw) {
+  if (globalThis.__aiTrafficDebug !== true) return [];
+  const text = String(raw || "");
+  const lines = [];
+  const probes = probeList();
+  let index = 0;
+  while (index < text.length) {
+    const nl = text.indexOf("\n", index);
+    if (nl < 0) break;
+    const lenText = text.slice(index, nl).trim();
+    if (!/^\d+$/.test(lenText)) {
+      index = nl + 1;
+      continue;
+    }
+    const size = Number(lenText);
+    const start = nl + 1;
+    if (!Number.isFinite(size) || size < 0 || start + size > text.length) break;
+    const payload = text.slice(start, start + size);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      parsed = null;
+    }
+    const leaves = [];
+    if (parsed) collectProtoLeafSizes(parsed, 0, leaves);
+    const ranked = leaves.slice().sort((a, b) => b.len - a.len || (a.path < b.path ? -1 : 1));
+    const top = ranked.slice(0, 8).map((leaf) => `${leaf.path}=${leaf.len}`);
+    const hasAnswer = leaves.some((leaf) => ANSWER_LEAF.test(leaf.path) || ANSWER_MIRROR.test(leaf.path));
+    lines.push(
+      `size=${size} wrb=${parsed ? countWrbNodes(parsed, 0) : 0} leaves=${top.length ? top.join(",") : "-"} hasAnswer=${hasAnswer ? "yes" : "no"}`
+    );
+    for (const leaf of leaves) {
+      probes.forEach((probe, probeIndex) => {
+        if (!leaf.text.includes(probe)) return;
+        lines.push(
+          `probe-hit path=${leaf.path} len=${leaf.len} exact=${leaf.text === probe} probe=${probeIndex}`
+        );
+      });
+    }
+    const groups = new Map();
+    for (const leaf of leaves) {
+      if (!underGroup(leaf.path)) continue;
+      if (!groups.has(leaf.path)) groups.set(leaf.path, []);
+      groups.get(leaf.path).push(leaf.len);
+    }
+    for (const [path, lens] of groups) {
+      const visible = lens.filter((len) => len <= 200);
+      if (visible.length) lines.push(`${path} x${visible.length} lens=[${visible.join(",")}]`);
+      if (lens.length > 1) {
+        const sum = lens.reduce((total, len) => total + len, 0);
+        lines.push(`${path} x${lens.length} sum=${sum} lens=[${lens.join(",")}]`);
+      }
+    }
+    index = start + size;
+  }
+  return lines;
 }
 
 function extractPromptInput(bodyText) {
@@ -795,6 +1058,8 @@ function extractPromptInput(bodyText) {
 
 function extractReplyBytes(bytes) {
   if (!bytes || !bytes.length) return "";
+  const slot = replySlot(protoLeaves(bytes));
+  if (slot) return slot;
   const strings = [];
   protoStrings(bytes, 0, strings);
   let best = "";
@@ -818,4 +1083,5 @@ export {
   extractLatestAssistant,
   takeStreamText,
   readGeminiChannel,
+  geminiFrameDebug,
 };

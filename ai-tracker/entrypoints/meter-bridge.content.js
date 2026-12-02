@@ -37,6 +37,7 @@ export default defineContentScript({
         wsReceived: data.wsReceived,
         promptInTextBytes: data.promptInTextBytes,
         promptOutTextBytes: data.promptOutTextBytes,
+        unrecognizedReply: data.unrecognizedReply === 1 || data.unrecognizedReply === -1 ? data.unrecognizedReply : 0,
       };
       browser.runtime.sendMessage(message).catch(() => {});
     });

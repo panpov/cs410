@@ -107,8 +107,6 @@ open, so the extension can measure them from the start.
   immediately discarded.
 - your name, email or chatbot account
 
-**Reset counts** in the popup or dashboard erases all local totals and history.
-
 ### Sharing your totals
 
 Sharing is **off until you turn it on**. When you click **Send my stats** on the dashboard:
@@ -198,7 +196,7 @@ ai-tracker/
 │   ├── reply-text.js             # pulls user/assistant text out of each chatbot's request/response formats
 │   ├── meter-account.js          # applies a page-meter report to the stats
 │   ├── share.js                  # builds and posts the anonymous submission
-│   └── share-config.example.js   # copy to share-config.js (gitignored) and add the database URL
+│   └── share-config.js           # Cloud Function URL the extension posts totals to
 ├── public/
 │   ├── database.rules.json       # Firebase Realtime Database rules for submissions
 │   └── icon/                     # extension icons
@@ -214,7 +212,6 @@ Requires Node.js 22 or later (WXT and Selenium need it).
 ```bash
 cd ai-tracker
 npm install                # also runs `wxt prepare`
-cp utils/share-config.example.js utils/share-config.js   # needed to build; see "Configuring sharing"
 ```
 
 | Command | What it does |
@@ -269,19 +266,13 @@ valid.
 
 ### Configuring sharing (Firebase)
 
-Shared totals go to a Firebase Realtime Database.
-
-1. Create a Realtime Database and copy its URL (`https://<project>-default-rtdb.firebaseio.com`).
-2. Put it in `ai-tracker/utils/share-config.js` (copied from `share-config.example.js`). This file
-   is gitignored. Use only the database URL, never a service-account key or database secret.
-3. In the Firebase console, set the database rules to
-   [`public/database.rules.json`](ai-tracker/public/database.rules.json). These rules:
-   - allow create-only writes to `submissions/`
-   - validate the record's shape (`sentAt`, `version`, `installId`, `stats`)
-   - block all client reads
-
-Only `https://*.firebaseio.com` and `https://*.firebasedatabase.app` URLs are accepted. Without a
-valid URL, the **Send my stats** button reports that sharing is not configured.
+The extension POSTs the anonymous totals to the Cloud Function URL in
+`ai-tracker/utils/share-config.js`. Only `https://*.cloudfunctions.net` and `https://*.run.app`
+are accepted. The function checks the campus network and the payload, then writes
+`submissions/<installId>` with the Admin SDK. Client database rules in
+[`public/database.rules.json`](ai-tracker/public/database.rules.json) deny every read and write.
+Apply those rules only after installed copies are using the function. The function URL is not a
+secret, and the extension never sends or stores an IP address.
 
 ### Adding a chatbot
 

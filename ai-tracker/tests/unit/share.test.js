@@ -56,24 +56,24 @@ test("shared record is aggregate totals with a reason, and no addresses", { skip
   assert.equal(day.totalTokens, 5);
 });
 
-const canPost = Boolean(share && share.databaseUrl());
+const canPost = Boolean(share && share.functionUrl());
 
 test("upload posts the record and does not contact the network when fetch is stubbed", { skip: !canPost }, async () => {
   const previous = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = async (url, init) => {
     calls += 1;
-    assert.equal(String(url).endsWith("/submissions/install-1.json"), true);
-    assert.equal(init.method, "PUT");
+    assert.equal(String(url), share.functionUrl());
+    assert.equal(init.method, "POST");
     assert.equal(JSON.parse(init.body).reason, "manual");
-    return new Response(JSON.stringify({ installId: "install-1" }), {
+    return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
   };
   try {
     const result = await share.postSubmission(share.submissionBody(emptyStats(), "install-1", { reason: "manual" }));
-    assert.equal(result.installId, "install-1");
+    assert.equal(result.ok, true);
     assert.equal(calls, 1);
   } finally {
     globalThis.fetch = previous;

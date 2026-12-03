@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Builder, By, until } from "selenium-webdriver";
 import firefox from "selenium-webdriver/firefox.js";
-import { fmtTokens } from "../../utils/stats-lib.js";
+import { emptyStats, fmtTokens } from "../../utils/stats-lib.js";
 import { crossBrowserProblems, saveBrowserCounts } from "./count-ledger.js";
 import { BOTS, PROMPTS, dashboardTotals, expectedMessage, messageCounts, requestBody, streamFor, startFixture } from "./fixture.js";
 
@@ -245,8 +245,17 @@ async function openExtensionPage(file) {
 }
 
 async function resetStats() {
+  const blank = emptyStats();
   await openExtensionPage("dashboard.html");
-  await clickConfirm("Reset counts");
+  await driver.executeAsyncScript(function (value, callback) {
+    const api = globalThis.browser || globalThis.chrome;
+    api.storage.local.set({ stats: value }).then(() => {
+      callback(true);
+      api.runtime.reload();
+    }).catch((error) => callback(String(error)));
+  }, blank);
+  await driver.sleep(1000);
+  await openExtensionPage("dashboard.html");
   const prompts = await driver.findElement(By.css("#prompts"));
   const tokens = await driver.findElement(By.css("#tokTotal"));
   await driver.wait(until.elementTextIs(prompts, "0"), 15000);

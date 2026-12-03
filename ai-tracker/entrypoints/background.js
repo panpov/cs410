@@ -15,6 +15,7 @@ import {
   DAY_MS,
   submissionBody,
   postSubmission,
+  shareStoragePatch,
 } from '@/utils/share.js';
 import { applyMeterUpdate, createPromptSync } from '@/utils/meter-account.js';
 
@@ -327,18 +328,19 @@ export default defineBackground({
         version: api.runtime.getManifest().version,
         reason,
       });
-      await postSubmission(body);
-      const lastShareAt = Date.now();
-      await api.storage.local.set({
-        installId,
-        autoShare: true,
-        lastShareAt,
-      });
+      const posted = await postSubmission(body);
+      const patch = shareStoragePatch(posted, Date.now(), installId);
+      if (!patch) {
+        const rejected = { ok: false, reason: posted.reason };
+        if (posted.reason === "rate_limited") rejected.retryAfterSec = posted.retryAfterSec;
+        return rejected;
+      }
+      await api.storage.local.set(patch);
       await scheduleDailyShare();
       return {
         ok: true,
         autoShare: true,
-        lastShareAt,
+        lastShareAt: patch.lastShareAt,
       };
     }
 
@@ -365,12 +367,6 @@ export default defineBackground({
       (async () => {
         await ready;
         if (msg && msg.type === "get") {
-          sendResponse(stats);
-          return;
-        }
-        if (msg && msg.type === "reset") {
-          stats = emptyStats();
-          await api.storage.local.set({ stats });
           sendResponse(stats);
           return;
         }

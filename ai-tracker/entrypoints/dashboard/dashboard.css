@@ -331,7 +331,8 @@ button, .seg button {
   font-size: 13px;
 }
 button:hover { border-color: var(--accent); }
-button.danger:hover { color: #b84a39; border-color: #b84a39; }
+button:disabled { opacity: 0.55; cursor: default; }
+button:disabled:hover { border-color: var(--line); }
 .card {
   background: var(--card);
   border: 1px solid var(--line);

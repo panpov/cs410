@@ -1,11 +1,6 @@
 {
   "rules": {
-    "submissions": {
-      ".read": false,
-      "$id": {
-        ".write": "newData.exists() && newData.child('installId').val() == $id",
-        ".validate": "newData.hasChildren(['sentAt', 'version', 'installId', 'reason', 'since', 'ai', 'totalTokens', 'tokensIn', 'tokensOut', 'prompts', 'environment', 'days', 'hours']) && !newData.hasChild('nonAi') && !newData.hasChild('requests') && !newData.hasChild('totalBytes') && !newData.hasChild('bytesIn') && !newData.hasChild('bytesOut') && newData.child('sentAt').isNumber() && newData.child('version').isString() && newData.child('version').val().length <= 20 && newData.child('installId').isString() && newData.child('installId').val().length === 36 && newData.child('reason').isString() && newData.child('since').isNumber() && newData.child('totalTokens').isNumber() && newData.child('tokensIn').isNumber() && newData.child('tokensOut').isNumber() && newData.child('prompts').isNumber() && newData.child('environment').hasChildren(['wh', 'waterMl', 'co2g'])"
-      }
-    }
+    ".read": false,
+    ".write": false
   }
 }

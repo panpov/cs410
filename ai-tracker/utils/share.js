@@ -1,11 +1,13 @@
-import { SHARE_DATABASE_URL } from './share-config.js';
+import { SHARE_FUNCTION_URL } from './share-config.js';
 import { CHATBOTS, bytesToTokens, ensureShape, impactFor, sumAi } from './stats-lib.js';
 
 export const DAILY_SHARE_ALARM = "dailyShare";
 export const DAY_MS = 24 * 60 * 60 * 1000;
+// Must match functions/cooldown.js MIN_SUBMIT_INTERVAL_MS.
+export const SHARE_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
-export function databaseUrl() {
-  const raw = typeof SHARE_DATABASE_URL === "string" ? SHARE_DATABASE_URL.trim() : "";
+export function functionUrl() {
+  const raw = typeof SHARE_FUNCTION_URL === "string" ? SHARE_FUNCTION_URL.trim() : "";
   if (!raw) return null;
   let url;
   try {
@@ -14,9 +16,9 @@ export function databaseUrl() {
     return null;
   }
   const host = url.hostname;
-  const allowed = host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app");
-  if (url.protocol !== "https:" || !allowed) return null;
-  return raw.replace(/\/+$/, "");
+  const allowed = host.endsWith(".cloudfunctions.net") || host.endsWith(".run.app");
+  if (url.protocol !== "https:" || !allowed || url.username || url.password) return null;
+  return raw;
 }
 
 function environmentOf(impact) {
@@ -87,18 +89,71 @@ export function submissionBody(stats, installId, extra = {}) {
   };
 }
 
+const UNCHANGED = new Set(["not_on_network", "rate_limited", "empty_snapshot"]);
+
+// Null means leave installId, autoShare, and lastShareAt untouched.
+// A rejected send must not turn sharing on or move the cooldown clock.
+export function shareStoragePatch(response, now, installId) {
+  if (response && response.ok === false && UNCHANGED.has(response.reason)) return null;
+  return {
+    installId,
+    autoShare: true,
+    lastShareAt: now,
+  };
+}
+
+// retryAfterSec, when the server sent one, is the deadline. Otherwise the
+// local lastShareAt plus SHARE_MIN_INTERVAL_MS decides. The boundary is open:
+// the button enables once the interval has fully elapsed.
+export function sendButtonState(lastShareAt, now, retryAfterSec, answeredAt, interval = SHARE_MIN_INTERVAL_MS) {
+  let deadline = null;
+  if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && typeof answeredAt === "number") {
+    deadline = answeredAt + Math.max(0, retryAfterSec) * 1000;
+  } else if (typeof lastShareAt === "number" && Number.isFinite(lastShareAt)) {
+    deadline = lastShareAt + interval;
+  }
+  const remainingMs = deadline == null ? 0 : Math.max(0, deadline - now);
+  return { disabled: remainingMs > 0, remainingMs };
+}
+
+export function formatShareWait(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes + ":" + String(seconds).padStart(2, "0");
+}
+
+export function shareStatusMessage(reason, remainingMs) {
+  if (reason === "rate_limited") {
+    return "You shared recently. You can send again in " + formatShareWait(remainingMs) + ".";
+  }
+  if (reason === "empty_snapshot") return "There is no usage to share yet.";
+  return "";
+}
+
 export async function postSubmission(body) {
-  const base = databaseUrl();
-  if (!base) throw new Error("Sharing is not configured. Add the database URL to share-config.js.");
+  const url = functionUrl();
+  if (!url) throw new Error("Sharing is not configured.");
   const installId = body && body.installId;
   if (!installId) throw new Error("Missing install id");
-  // The path is the install id, so a later send replaces this record.
-  const response = await fetch(base + "/submissions/" + encodeURIComponent(installId) + ".json", {
-    method: "PUT",
+  const response = await fetch(url, {
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   const result = await response.json().catch(() => ({}));
+  if (response.status === 403 && result && result.error === "not_on_network") {
+    return { ok: false, reason: "not_on_network" };
+  }
+  if (response.status === 429 && result && result.error === "rate_limited") {
+    const fromBody = Number(result.retryAfterSec);
+    const fromHeader = Number(response.headers.get("retry-after"));
+    const retryAfterSec = Number.isFinite(fromBody) ? fromBody : (Number.isFinite(fromHeader) ? fromHeader : 0);
+    return { ok: false, reason: "rate_limited", retryAfterSec };
+  }
+  if (response.status === 422 && result && result.error === "empty_snapshot") {
+    return { ok: false, reason: "empty_snapshot" };
+  }
   if (!response.ok) {
     throw new Error(String((result && result.error) || response.status));
   }

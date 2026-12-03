@@ -17,7 +17,6 @@ stats.html
 stats-*.json
 .wxt
 web-ext.config.ts
-utils/share-config.js
 
 # Editor directories and files
 .vscode/*

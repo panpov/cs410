@@ -738,11 +738,6 @@ document.getElementById("grant").addEventListener("click", async (event) => {
   checkPermission();
 });
 
-document.getElementById("reset").addEventListener("click", async (event) => {
-  event.stopPropagation();
-  render(await api.runtime.sendMessage({ type: "reset" }), false);
-});
-
 document.getElementById("open").addEventListener("click", openDashboard);
 document.getElementById("summary").addEventListener("click", openDashboard);
 document.getElementById("summary").addEventListener("keydown", (event) => {

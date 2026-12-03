@@ -1,5 +1,12 @@
 // wxt.config.js
 import { defineConfig } from 'wxt';
+import { SHARE_FUNCTION_URL } from './utils/share-config.js';
+
+// Firefox's default WXT target is Manifest V2. WXT moves host_permissions into
+// the permissions array for that build, which is what MV2 uses for host access.
+// `wxt build -b firefox --mv3` keeps host_permissions. Firefox 128 allows the
+// background script to fetch those hosts without a CORS header from the function.
+const functionHost = new URL(SHARE_FUNCTION_URL).origin + "/*";
 
 export default defineConfig({
   manifest: {
@@ -13,7 +20,8 @@ export default defineConfig({
       "alarms"
     ],
     host_permissions: [
-      "<all_urls>"
+      "<all_urls>",
+      functionHost
     ],
     action: {},
     browser_specific_settings: {

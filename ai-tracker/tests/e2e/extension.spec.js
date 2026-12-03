@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fmtTokens } from "../../utils/stats-lib.js";
+import { emptyStats, fmtTokens } from "../../utils/stats-lib.js";
 // grabbing the count-ledger.js file to compare the counts across browsers
 import { crossBrowserProblems, saveBrowserCounts } from "./count-ledger.js";
 // grabbing the simulated chatbot page, prompts, and responses from fixture.js
@@ -63,7 +63,7 @@ for (const target of browserTargets()) {
         ignoreDefaultArgs: ["--disable-extensions"],
         args: [
           "--headless=new",
-          "--host-resolver-rules=MAP chatgpt.com 127.0.0.1, MAP claude.ai 127.0.0.1, MAP gemini.google.com 127.0.0.1, MAP *.firebaseio.com 127.0.0.1, MAP *.firebasedatabase.app 127.0.0.1",
+          "--host-resolver-rules=MAP chatgpt.com 127.0.0.1, MAP claude.ai 127.0.0.1, MAP gemini.google.com 127.0.0.1, MAP *.cloudfunctions.net 127.0.0.1, MAP *.run.app 127.0.0.1",
           "--ignore-certificate-errors",
           "--disable-quic",
         ],
@@ -74,9 +74,9 @@ for (const target of browserTargets()) {
       const session = await context.browser().newBrowserCDPSession();
       const loaded = await session.send("Extensions.loadUnpacked", { path: extensionPath });
       extensionId = loaded.id;
-      await context.route(/firebaseio\.com|firebasedatabase\.app/i, async (route) => {
+      await context.route(/cloudfunctions\.net|run\.app/i, async (route) => {
         const request = route.request();
-        if (request.method() === "PUT" && request.url().includes("/submissions/")) {
+        if (request.method() === "POST") {
           sharedPosts.push(request.postData() || "");
           await route.fulfill({
             status: 200,
@@ -247,9 +247,22 @@ async function openExtensionPage(file) {
 }
 
 async function resetStats() {
+  const blank = emptyStats();
+  await background.evaluate(async (value) => {
+    await chrome.storage.local.set({ stats: value });
+  }, blank);
+  const previous = background;
+  background.evaluate(() => chrome.runtime.reload()).catch(() => {});
+  const deadline = Date.now() + 20_000;
+  let next = null;
+  while (Date.now() < deadline) {
+    next = context.serviceWorkers().find((worker) => worker.url().includes(extensionId) && worker !== previous);
+    if (next) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (!next) throw new Error("extension service worker did not restart after clearing stats");
+  background = next;
   const page = await openExtensionPage("dashboard.html");
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Reset counts" }).click();
   await expect(page.locator("#prompts")).toHaveText("0");
   await expect(page.locator("#promptTotal")).toHaveText("0");
   await expect(page.locator("#tokTotal")).toHaveText("0 tok");

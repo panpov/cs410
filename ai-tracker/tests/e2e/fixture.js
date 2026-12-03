@@ -301,7 +301,7 @@ export async function startFixture() {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
-      if (req.method === "PUT" && (req.url || "").includes("/submissions/")) {
+      if (req.method === "POST") {
         sharedPosts.push(Buffer.concat(chunks).toString("utf8"));
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ name: "-testRecord" }));
@@ -319,7 +319,7 @@ export async function startFixture() {
   });
   proxy.on("connect", (req, socket, head) => {
     const [host, portText] = String(req.url || "").split(":");
-    const firebase = host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app");
+    const firebase = host.endsWith(".cloudfunctions.net") || host.endsWith(".run.app");
     const chat = BOTS.some((bot) => bot.host === host);
     const targetHost = firebase || chat ? "127.0.0.1" : host;
     const targetPort = firebase ? firebasePort : Number(portText || 443);

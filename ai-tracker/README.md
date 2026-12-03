@@ -9,7 +9,6 @@ see the [main README](../README.md).
 
 ```bash
 npm install
-cp utils/share-config.example.js utils/share-config.js   # add the Firebase database URL to enable sharing
 npm run dev            # Chrome, with live reload
 npm run dev:firefox    # Firefox, with live reload
 ```

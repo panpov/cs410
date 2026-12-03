@@ -22,7 +22,14 @@ import {
   ensureShape,
   trafficBytes,
 } from '@/utils/stats-lib.js';
-import { submissionBody, databaseUrl } from '@/utils/share.js';
+import {
+  submissionBody,
+  functionUrl,
+  SHARE_MIN_INTERVAL_MS,
+  sendButtonState,
+  formatShareWait,
+  shareStatusMessage,
+} from '@/utils/share.js';
 
 const Matter = MatterPkg.default ?? MatterPkg;
 const api = browser;
@@ -1389,13 +1396,60 @@ function setShareStatus(text, kind) {
   el.className = "share-status" + (kind ? " " + kind : "");
 }
 
+let latestShareStatus = null;
+let shareAnswer = null;
+let showCooldownMessage = false;
+let cooldownTimer = null;
+
+function paintSendControl(status) {
+  const send = document.getElementById("shareStats");
+  if (!status || !send) return { disabled: false, remainingMs: 0 };
+  latestShareStatus = status;
+  const state = sendButtonState(
+    status.lastShareAt || null,
+    Date.now(),
+    shareAnswer ? shareAnswer.retryAfterSec : undefined,
+    shareAnswer ? shareAnswer.at : undefined,
+    SHARE_MIN_INTERVAL_MS,
+  );
+  const label = status.autoShare ? "Send now" : "Send my stats";
+  send.disabled = state.disabled;
+  send.textContent = state.disabled ? label + " · " + formatShareWait(state.remainingMs) : label;
+  if (state.disabled && !cooldownTimer) cooldownTimer = setInterval(onCooldownTick, 1000);
+  if (!state.disabled && cooldownTimer) {
+    clearInterval(cooldownTimer);
+    cooldownTimer = null;
+  }
+  return state;
+}
+
+function onCooldownTick() {
+  const status = latestShareStatus;
+  if (!status) return;
+  const state = paintSendControl(status);
+  if (showCooldownMessage && state.disabled) {
+    setShareStatus(shareStatusMessage("rate_limited", state.remainingMs), "");
+    return;
+  }
+  if (!state.disabled) {
+    showCooldownMessage = false;
+    if (status.autoShare && status.lastShareAt) {
+      setShareStatus(
+        "Daily sharing is on. Last sent " + new Date(status.lastShareAt).toLocaleString() + ".",
+        "ok"
+      );
+    }
+  }
+}
+
 function applyShareStatus(status) {
   const stop = document.getElementById("stopShare");
-  const send = document.getElementById("shareStats");
-  if (!status) return;
+  if (!status || !stop) return;
   stop.hidden = !status.autoShare;
-  send.textContent = status.autoShare ? "Send now" : "Send my stats";
-  if (status.autoShare && status.lastShareAt) {
+  const state = paintSendControl(status);
+  if (state.disabled && showCooldownMessage) {
+    setShareStatus(shareStatusMessage("rate_limited", state.remainingMs), "");
+  } else if (status.autoShare && status.lastShareAt) {
     setShareStatus(
       "Daily sharing is on. Last sent " + new Date(status.lastShareAt).toLocaleString() + ".",
       "ok"
@@ -1417,8 +1471,8 @@ async function refresh(isPoll = false) {
 }
 
 document.getElementById("shareStats").addEventListener("click", async () => {
-  if (!databaseUrl()) {
-    setShareStatus("Sharing is not configured. Add the database URL to share-config.js.", "err");
+  if (!functionUrl()) {
+    setShareStatus("Sharing is not configured.", "err");
     return;
   }
   const isFirefox = typeof browser !== "undefined" && typeof browser.runtime?.getBrowserInfo === "function";
@@ -1457,7 +1511,26 @@ document.getElementById("shareStats").addEventListener("click", async () => {
   setShareStatus("Sending…");
   try {
     const result = await api.runtime.sendMessage({ type: "share" });
+    if (result && result.reason === "not_on_network") {
+      setShareStatus(
+        "Sharing is only available on the Hamilton network. Your data stays on this device until then.",
+        "err"
+      );
+      return;
+    }
+    if (result && result.reason === "rate_limited") {
+      shareAnswer = { at: Date.now(), retryAfterSec: Number(result.retryAfterSec) || 0 };
+      showCooldownMessage = true;
+      applyShareStatus(await api.runtime.sendMessage({ type: "shareStatus" }));
+      return;
+    }
+    if (result && result.reason === "empty_snapshot") {
+      setShareStatus(shareStatusMessage("empty_snapshot"), "err");
+      return;
+    }
     if (!result || !result.ok) throw new Error((result && result.error) || "unknown error");
+    shareAnswer = null;
+    showCooldownMessage = false;
     applyShareStatus(result);
     setShareStatus(
       "Sent. Daily sharing is on. Record id " + (result.name || "saved") + ".",
@@ -1466,7 +1539,7 @@ document.getElementById("shareStats").addEventListener("click", async () => {
   } catch (error) {
     setShareStatus("Could not send: " + error.message + ". Check the database rules.", "err");
   } finally {
-    button.disabled = false;
+    paintSendControl(latestShareStatus);
   }
 });
 
@@ -1477,10 +1550,6 @@ document.getElementById("stopShare").addEventListener("click", async () => {
 });
 
 document.getElementById("refresh").addEventListener("click", () => refresh(false));
-document.getElementById("reset").addEventListener("click", async () => {
-  if (!confirm("Reset all AI traffic counts, prompts, and hourly/daily history?")) return;
-  render(await api.runtime.sendMessage({ type: "reset" }), true);
-});
 
 wireSeg("rangeSeg", "range", "range", false);
 wireSeg("metricSeg", "metric", "metric", false);

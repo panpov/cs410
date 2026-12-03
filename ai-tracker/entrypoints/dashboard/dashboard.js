@@ -1500,9 +1500,9 @@ document.getElementById("shareStats").addEventListener("click", async () => {
   }
   const ok = confirm(
     "Send anonymous aggregate totals to the study database?\n\n" +
-      "This includes sent and received bytes, requests, prompts, and token estimates, plus a random install id. " +
+      "This includes total number of prompts, token estimates, environmental impact estimates, and an untraceable random install id. " +
       "After this first send, the extension will upload once a day automatically until you press Stop daily sharing. " +
-      "It does not include page URLs or message text."
+      "It does not include page URLs, prompt text, account info, or any other personal information."
   );
   if (!ok) return;
 

@@ -10,9 +10,9 @@ const functionHost = new URL(SHARE_FUNCTION_URL).origin + "/*";
 
 export default defineConfig({
   manifest: {
-    name: "AI Chatbot Traffic Share",
-    version: "1.3.0",
-    description: "Tracks AI sessions, traffic share, token counts, and environmental impact.",
+    name: "AI Chatbot Consumption Tracker",
+    version: "1.0",
+    description: "Tracks how much you use AI chatbots, prompt totals, token counts, and environmental impact estimates.",
     permissions: [
       "storage",
       "tabs",

@@ -11,7 +11,7 @@
   <div class="wrap">
     <header class="top">
       <div>
-        <p class="eyebrow">Hamilton College · sharing is optional</p>
+        <p class="eyebrow">Hamilton College</p>
         <h1>AI Chatbot Consumption Tracker</h1>
         <div class="sub" id="since"></div>
       </div>
@@ -24,7 +24,7 @@
       <img src="images/hero-earth.jpg" alt="Stylized earth with leaves, water, and circuit traces">
       <div class="banner-copy">
         <strong>What this session is costing the planet</strong>
-        <p>Traffic share is measured. Energy, water, carbon, and tokens are estimates — so you can see the footprint hiding behind a chat box.</p>
+        <p>This extension measures prompt totals and token usage. Environmental impact is estimated to demonstrate the footprint you leave behind by using AI chatbots.</p>
       </div>
     </section>
 
@@ -146,7 +146,7 @@
       <section class="card env-lead">
         <img class="env-art" src="images/hero-earth.jpg" alt="">
         <h2>Estimated environmental impact</h2>
-        <p>Not measured from packet size. Counted from likely prompt API calls × published per-query factors.</p>
+        <p>Measured from likely prompt API calls × published per-query factors.</p>
         <div class="env-nums">
           <div class="env-row"><span class="l">Electricity</span><span class="n" id="leadWh">–</span></div>
           <div class="env-row"><span class="l">Carbon (CO₂e)</span><span class="n" id="leadCo2">–</span></div>
@@ -177,32 +177,18 @@
       <div class="token-bots" id="tokenBots"></div>
     </section>
     <details class="note">
-      <summary>How these numbers are estimated — and why bytes are not enough</summary>
+      <summary>How these numbers are estimated</summary>
       <p>
-        Traffic share includes bytes the browser <strong>sends and receives</strong>. Sent size is
-        the request body plus an HTTP/1.1-style header estimate. Received size is the response
-        headers plus <code>Content-Length</code> when the server sends it. On ChatGPT, Gemini, and
-        Claude, a page script also measures response bodies that omit <code>Content-Length</code>
-        — including streamed replies — and WebSocket payloads the page opens. Reload the chatbot
-        tab after updating the extension so that script starts with the page.
+        Background scripts listen to your browser's network traffic for packets from ChatGPT, Gemini, and 
+        Claude chatbots. When a packet is found, the code isolates prompts and chatbot responses by checking 
+        the payload, request method, and URL. Token usage is calculated by dividing the number of characters 
+        in the message body by 4.
       </p>
       <p>
-        Almost all of a chatbot’s energy, water, and carbon happens in the data center during model
-        inference, not in moving your packets. Request size is a poor proxy: a 2&nbsp;KB completion
-        can cost far more compute than a 200&nbsp;KB stylesheet.
-      </p>
-      <p>
-        This dashboard instead looks for <strong>likely prompt requests</strong> (POST/PUT calls to
-        ChatGPT conversation APIs, Gemini generate/stream endpoints, and Claude completion APIs)
-        and multiplies those counts by published per-prompt factors. URLs are classified in memory
-        and are not stored.
-      </p>
-      <p>
-        <strong>Typical text prompt:</strong> OpenAI (June 2025) ~0.34&nbsp;Wh and ~0.32&nbsp;mL water
-        per ChatGPT query; Google (May 2025) 0.24&nbsp;Wh, 0.26&nbsp;mL, 0.03&nbsp;g&nbsp;CO₂e for a
-        median Gemini Apps text prompt; Claude uses a mid estimate (~0.30&nbsp;Wh) because Anthropic
-        has not published a comparable figure. ChatGPT/Claude CO₂ uses EPA eGRID U.S. average
-        (~386&nbsp;g/kWh) because those vendors did not publish carbon per query.
+        For calculating environmental impact, this dashboard multiplies the number of prompts by published 
+        per-prompt factors, making these very rough estimates as the type of request has significant influence 
+        on impact. Almost all environemntal impact is generated in the data center during model inference. 
+        The dashboard allows you to toggle between different prompt types to see how they affect impact.
       </p>
       <p>
         <strong>US-average grid carbon</strong> keeps the same energy and water but applies that grid
@@ -211,17 +197,8 @@
         disclosure (45&nbsp;mL, 1.14&nbsp;g&nbsp;CO₂e).
       </p>
       <p>
-        <strong>Tokens</strong> are not reported by the chatbots. For a recognized prompt, input
-        tokens are the extracted message text ÷ 4, and output tokens are the extracted reply text
-        ÷ 4 (about 4 English characters per token). Stream framing and JSON keys are counted as
-        traffic bytes, not as tokens. If a reply’s format is not recognized, its bytes still count
-        and its token estimate stays empty rather than treating the whole stream as words.
-      </p>
-      <p>
-        These are order-of-magnitude estimates. They omit training, image generation, and voice
-        audio. Requests made from a page worker are not visible to the page script; those still
-        use <code>Content-Length</code> when the server sends it. Page loads create many
-        non-prompt requests; those count toward traffic share, not toward this footprint.
+        These are order-of-magnitude estimates that only capture text-based requests and responses. 
+        They omit a varitety of responses including images, audio, and video.
       </p>
     </details>
 
@@ -284,7 +261,7 @@
     </section>
     <p class="foot">
       Tokens are estimated from prompt and reply text (~4 characters each). Totals stay on this
-      device unless you share. Reload the chatbot tab after an extension update.
+      device unless you share.
     </p>
     <p class="foot">Approved by the Hamilton College IRB (F26-056).</p>
   </div>

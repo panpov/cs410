@@ -19,6 +19,7 @@ import {
   shareStoragePatch,
 } from '@/utils/share.js';
 import { applyMeterUpdate, createPromptSync } from '@/utils/meter-account.js';
+import { createInstallGate } from '@/utils/install-reset.js';
 
 export default defineBackground({
   type: 'module',
@@ -31,18 +32,66 @@ export default defineBackground({
     const api = browser;
     
     let stats = emptyStats();
-    const ready = api.storage.local.get("stats").then(({ stats: saved }) => {
-      if (saved) stats = ensureShape(saved);
-    });
-    
     let saveTimer = null;
+    let saveGeneration = 0;
+    const installGate = createInstallGate();
+
     function scheduleSave() {
       if (saveTimer) return;
+      const generation = saveGeneration;
       saveTimer = setTimeout(() => {
         saveTimer = null;
+        if (generation !== saveGeneration) return;
         api.storage.local.set({ stats });
       }, 1000);
     }
+
+    async function loadSavedStats() {
+      const { stats: saved } = await api.storage.local.get("stats");
+      if (!installGate.acceptSaved() || !saved) return;
+      stats = ensureShape(saved);
+    }
+
+    // Firefox does not delete storage.local when a temporary add-on with a
+    // fixed id is removed. Chrome does. A new install drops the old record
+    // before it can be loaded or written back.
+    async function resetInstalledStats() {
+      saveGeneration += 1;
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      stats = emptyStats();
+      await api.storage.local.clear();
+      if (api.alarms) {
+        try {
+          await api.alarms.clear(DAILY_SHARE_ALARM);
+        } catch {
+          /* the alarm is already gone */
+        }
+      }
+    }
+
+    function settleStartup(reason) {
+      const action = installGate.decide(reason);
+      if (action === "reset") return resetInstalledStats();
+      if (action === "load") return loadSavedStats();
+      return Promise.resolve();
+    }
+
+    let installReason = null;
+    let sawInstallEvent = false;
+    api.runtime.onInstalled.addListener((details) => {
+      sawInstallEvent = true;
+      installReason = details && details.reason;
+      if (installReason === "install") settleStartup("install").catch(() => {});
+    });
+
+    const ready = new Promise((resolve) => {
+      setTimeout(() => {
+        settleStartup(sawInstallEvent ? installReason : null).then(resolve, resolve);
+      }, 0);
+    });
     
     // ---- Classification -------------------------------------------------------
     

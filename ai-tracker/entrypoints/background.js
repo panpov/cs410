@@ -10,6 +10,7 @@ import {
   countsAsPrompt
 } from '@/utils/stats-lib.js';
 import { extractPromptInput } from '@/utils/reply-text.js';
+import { extractPromptInputBytes, isPerformAction, promptFingerprint } from '@/utils/claude-rpc.js';
 import {
   DAILY_SHARE_ALARM,
   DAY_MS,
@@ -140,21 +141,37 @@ export default defineBackground({
     // did see the turn wins, and both browsers record that turn once.
     const recentPrompt = new Map();
 
-    function schedulePromptFallback(details, bot, bodyText) {
-      const extracted = extractPromptInput(bodyText);
-      if (!extracted.recognized || !extracted.bytes) return;
-      if (!countsAsPrompt(bot, details.url, details.method, true)) return;
+    function requestBodyBytes(requestBody) {
+      if (!requestBody || !requestBody.raw) return null;
+      let size = 0;
+      const parts = [];
+      for (const part of requestBody.raw) {
+        if (!part.bytes) continue;
+        size += part.bytes.byteLength;
+        if (size > 2_000_000) return null;
+        parts.push(new Uint8Array(part.bytes));
+      }
+      if (!parts.length) return null;
+      const out = new Uint8Array(size);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    }
+
+    function armPromptFallback(details, bot, dedupe, bytes) {
       // One Gemini turn is posted twice (the generate payload and the small
       // user packet). The text matches, so the second post is the same prompt.
       const key = `${details.tabId}:${bot}`;
       const now = Date.now();
       const previous = recentPrompt.get(key);
-      if (previous && previous.text === extracted.text && now - previous.at < 1500) return;
-      recentPrompt.set(key, { text: extracted.text, at: now });
+      if (previous && previous.dedupe === dedupe && now - previous.at < 1500) return;
+      recentPrompt.set(key, { dedupe, at: now });
       let timer = null;
       const keep = promptSync.onRequest(details.tabId, bot, details.requestId, () => clearTimeout(timer));
       if (!keep) return;
-      const bytes = extracted.bytes;
       timer = setTimeout(() => {
         promptSync.drop(details.requestId);
         ready.then(() => {
@@ -163,6 +180,22 @@ export default defineBackground({
           scheduleSave();
         });
       }, 3000);
+    }
+
+    function schedulePromptFallback(details, bot, bodyText) {
+      const extracted = extractPromptInput(bodyText);
+      if (!extracted.recognized || !extracted.bytes) return;
+      if (!countsAsPrompt(bot, details.url, details.method, true)) return;
+      armPromptFallback(details, bot, extracted.text, extracted.bytes);
+    }
+
+    function scheduleRpcPromptFallback(details, bot) {
+      const raw = requestBodyBytes(details.requestBody);
+      if (!raw) return;
+      const extracted = extractPromptInputBytes(raw);
+      if (!extracted.recognized || !extracted.bytes) return;
+      if (!countsAsPrompt(bot, details.url, details.method, true)) return;
+      armPromptFallback(details, bot, promptFingerprint(raw), extracted.bytes);
     }
 
     function requestBodyText(requestBody) {
@@ -201,8 +234,8 @@ export default defineBackground({
         const b = bodyBytes(details.requestBody);
         if (b) pendingBodies.set(details.requestId, b);
         const bot = chatbotFor(pageUrlOfSync(details)) || chatbotFor(details.url);
-        const bodyText = requestBodyText(details.requestBody);
-        if (bot) schedulePromptFallback(details, bot, bodyText);
+        if (bot && isPerformAction(details.url)) scheduleRpcPromptFallback(details, bot);
+        else if (bot) schedulePromptFallback(details, bot, requestBodyText(details.requestBody));
       },
       { urls: ["<all_urls>"] },
       ["requestBody"]

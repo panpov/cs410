@@ -2,6 +2,8 @@
 // WebSocket bodies. webRequest never receives those streamed bodies on
 // Chrome or Safari. Only byte counts leave this script — not URLs or text.
 import { CHATBOTS, looksLikePrompt, countsAsPrompt } from "@/utils/stats-lib.js";
+import { debugClaudeRpcRequest, isClaudeRpc, openClaudeRpcStream, redactDebugPath, redactDebugText } from "@/utils/claude-rpc-debug.js";
+import { createClaudeRpcSession, extractPromptInputBytes, isPerformAction, isStreamTimeline, promptFingerprint, rpcTurnMissed } from "@/utils/claude-rpc.js";
 import { extractLatestAssistant, extractPromptInput, extractReply, extractReplyBytes, geminiFrameDebug, readGeminiChannel, takeStreamText, utf8Length } from "@/utils/reply-text.js";
 import { bodyShape, debugEnabled } from "@/utils/wire-shape.js";
 import { textFromWire } from "@/utils/wire-text.js";
@@ -39,7 +41,8 @@ export default defineContentScript({
     let assistantReported = 0;
     let awaitingAssistant = false;
     let unrecognizedSent = false;
-    let recentPrompt = { text: "", at: 0 };
+    let turnSource = "";
+    let recentPrompt = { key: "", at: 0 };
     const geminiStreams = new Set();
 
     // Dev switch: set window.__aiTrafficDebug = true in the page console.
@@ -53,9 +56,9 @@ export default defineContentScript({
         path = "";
       }
       if (/\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|map|mp4|webm)$/i.test(path)) return;
-      console.info(
-        `[ai-traffic-debug] ${direction} ${transport} ${method || "-"} ${path} type=${contentType || "-"} recognized=${recognized || "-"} shape=${bodyShape(body)}`
-      );
+      console.info(redactDebugText(
+        `[ai-traffic-debug] ${direction} ${transport} ${method || "-"} ${redactDebugPath(path)} type=${contentType || "-"} recognized=${recognized || "-"} shape=${bodyShape(body)}`
+      ));
     }
 
     function noteUnrecognized(byteSize) {
@@ -100,6 +103,7 @@ export default defineContentScript({
     }
 
     function noteAssistantText(next) {
+      if (bot === "claude" && turnSource === "rpc") return;
       if (!awaitingAssistant || !next) return;
       if (unrecognizedSent) {
         unrecognizedSent = false;
@@ -140,6 +144,53 @@ export default defineContentScript({
         promptOutTextBytes: delta,
       });
     }
+
+    function noteAssistantBytes(total) {
+      if (bot !== "claude" || turnSource !== "rpc" || !awaitingAssistant) return;
+      if (!Number.isFinite(total) || total <= assistantReported) return;
+      if (unrecognizedSent) {
+        unrecognizedSent = false;
+        report({
+          receivedBody: 0,
+          hasContentLength: true,
+          wsSent: 0,
+          wsReceived: 0,
+          promptInTextBytes: 0,
+          promptOutTextBytes: 0,
+          unrecognizedReply: -1,
+        });
+      }
+      const delta = total - assistantReported;
+      assistantReported = total;
+      report({
+        receivedBody: 0,
+        hasContentLength: true,
+        wsSent: 0,
+        wsReceived: 0,
+        promptInTextBytes: 0,
+        promptOutTextBytes: delta,
+      });
+    }
+
+    function noteUnparsed() {
+      if (bot !== "claude") return;
+      report({
+        receivedBody: 0,
+        hasContentLength: true,
+        wsSent: 0,
+        wsReceived: 0,
+        promptInTextBytes: 0,
+        promptOutTextBytes: 0,
+        unparsedPrompt: 1,
+      });
+    }
+
+    const rpcSession = createClaudeRpcSession({
+      onTotal(total) {
+        noteAssistantBytes(total);
+        if (debugEnabled()) logDebugLines(rpcSession.debugLines());
+      },
+    });
 
     const queue = [];
     let bridgeReady = false;
@@ -201,12 +252,47 @@ export default defineContentScript({
     // The cold-start payload and the small follow-up packet can both carry
     // the same user text a few milliseconds apart. Count that turn once.
     function noteUserPrompt(bodyText, url, method) {
+      if (bot === "claude" && isPerformAction(url)) return;
       const extracted = extractPromptInput(bodyText);
+      if (bot === "claude" && bodyText && looksLikePrompt(bot, url, method) && !extracted.recognized) {
+        noteUnparsed();
+      }
       if (!extracted.text || !countsAsPrompt(bot, url, method, extracted.recognized)) return;
       const now = Date.now();
-      if (extracted.text === recentPrompt.text && now - recentPrompt.at < 1500) return;
-      recentPrompt = { text: extracted.text, at: now };
+      if (extracted.text === recentPrompt.key && now - recentPrompt.at < 1500) return;
+      recentPrompt = { key: extracted.text, at: now };
+      if (bot === "claude") {
+        turnSource = "completion";
+        rpcSession.setSource("completion");
+      }
       notePrompt(extracted.bytes);
+    }
+
+    function notePerformAction(raw, url, method) {
+      if (!raw || !raw.length) return;
+      const extracted = extractPromptInputBytes(raw);
+      if (!extracted.parsed) {
+        noteUnparsed();
+        return;
+      }
+      if (!extracted.recognized || !extracted.bytes) return;
+      if (!countsAsPrompt(bot, url, method, true)) return;
+      const key = "b:" + promptFingerprint(raw);
+      const now = Date.now();
+      if (key === recentPrompt.key && now - recentPrompt.at < 1500) return;
+      if (rpcTurnMissed({
+        source: turnSource,
+        awaiting: awaitingAssistant,
+        reported: assistantReported,
+        marked: unrecognizedSent,
+      })) {
+        noteUnrecognized(Math.max(rpcSession.observedBytes(), 80));
+      }
+      recentPrompt = { key, at: now };
+      turnSource = "rpc";
+      rpcSession.beginTurn(raw);
+      notePrompt(extracted.bytes);
+      if (debugEnabled()) logDebugLines(rpcSession.debugLines());
     }
 
     function takeGeminiReply(xhr) {
@@ -236,12 +322,32 @@ export default defineContentScript({
     }
 
     // extract bytes from the body of a request
-    async function describeBody(body) {
-      if (body == null) return { bytes: 0, text: "" };
-      if (typeof body === "string") return { bytes: utf8Length(body), text: await textFromWire(body) };
+    async function describeBody(body, keepRaw, binary) {
+      if (body == null) return { bytes: 0, text: "", raw: null };
+      if (binary) {
+        if (typeof body === "string") {
+          const raw = rawFromString(body);
+          return { bytes: raw.byteLength, text: "", raw };
+        }
+        if (typeof Blob !== "undefined" && body instanceof Blob) {
+          const raw = new Uint8Array(await body.arrayBuffer());
+          return { bytes: raw.byteLength, text: "", raw };
+        }
+        if (body instanceof ArrayBuffer) {
+          const raw = new Uint8Array(body);
+          return { bytes: raw.byteLength, text: "", raw };
+        }
+        if (ArrayBuffer.isView(body)) {
+          const raw = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+          return { bytes: raw.byteLength, text: "", raw };
+        }
+      }
+      if (typeof body === "string") {
+        return { bytes: utf8Length(body), text: await textFromWire(body), raw: keepRaw ? rawFromString(body) : null };
+      }
       if (body instanceof URLSearchParams) {
         const text = body.toString();
-        return { bytes: utf8Length(text), text };
+        return { bytes: utf8Length(text), text, raw: keepRaw ? rawFromString(text) : null };
       }
       if (typeof FormData !== "undefined" && body instanceof FormData) {
         const params = new URLSearchParams();
@@ -249,43 +355,82 @@ export default defineContentScript({
           if (typeof value === "string") params.append(key, value);
         }
         const text = params.toString();
-        return { bytes: utf8Length(text), text };
+        return { bytes: utf8Length(text), text, raw: keepRaw ? rawFromString(text) : null };
       }
       if (typeof Blob !== "undefined" && body instanceof Blob) {
         const raw = new Uint8Array(await body.arrayBuffer());
-        return { bytes: body.size, text: await textFromWire(raw) };
+        return { bytes: body.size, text: await textFromWire(raw), raw: keepRaw ? raw : null };
       }
       if (body instanceof ArrayBuffer) {
-        return { bytes: body.byteLength, text: await textFromWire(body) };
+        const raw = new Uint8Array(body);
+        return { bytes: body.byteLength, text: await textFromWire(raw), raw: keepRaw ? raw : null };
       }
       if (ArrayBuffer.isView(body)) {
-        return { bytes: body.byteLength, text: await textFromWire(body) };
+        const raw = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+        return { bytes: body.byteLength, text: await textFromWire(raw), raw: keepRaw ? raw : null };
       }
-      return { bytes: 0, text: "" };
+      return { bytes: 0, text: "", raw: null };
+    }
+
+    function logDebug(line) {
+      if (!debugEnabled() || !line) return;
+      console.info(redactDebugText(line.startsWith("[ai-traffic-debug]") ? line : `[ai-traffic-debug] ${line}`));
+    }
+
+    function logDebugLines(lines) {
+      if (!lines) return;
+      for (const line of lines) logDebug(line);
     }
 
     const nativeFetch = window.fetch;
     window.fetch = function (input, init) {
       const url = absoluteUrl(input);
       const method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
-      let bodyPreview = Promise.resolve({ bytes: 0, text: "" });
+      const requestType = headerValue((init && init.headers) || (input && input.headers), "content-type");
+      const perform = bot === "claude" && isPerformAction(url);
+      const keepRaw = perform || (debugEnabled() && bot === "claude" && isClaudeRpc(url));
+      let bodyPreview = Promise.resolve({ bytes: 0, text: "", raw: null });
       try {
         if (init && init.body != null && !(init.body instanceof ReadableStream)) {
-          bodyPreview = describeBody(init.body);
+          bodyPreview = describeBody(init.body, keepRaw, perform);
         } else if (input instanceof Request && !(init && init.body != null)) {
           const copy = input.clone();
-          bodyPreview = copy.text().then(
-            (text) => ({ bytes: utf8Length(text), text }),
-            () => ({ bytes: 0, text: "" })
-          );
+          if (perform) {
+            bodyPreview = copy.arrayBuffer().then(
+              (buffer) => {
+                const raw = new Uint8Array(buffer);
+                return { bytes: raw.byteLength, text: "", raw };
+              },
+              () => ({ bytes: 0, text: "", raw: null })
+            );
+          } else if (keepRaw) {
+            bodyPreview = copy.arrayBuffer().then(
+              (buffer) => {
+                const raw = new Uint8Array(buffer);
+                const text = new TextDecoder().decode(raw);
+                return { bytes: utf8Length(text), text, raw };
+              },
+              () => ({ bytes: 0, text: "", raw: null })
+            );
+          } else {
+            bodyPreview = copy.text().then(
+              (text) => ({ bytes: utf8Length(text), text, raw: null }),
+              () => ({ bytes: 0, text: "", raw: null })
+            );
+          }
         }
       } catch {
-        bodyPreview = Promise.resolve({ bytes: 0, text: "" });
+        bodyPreview = Promise.resolve({ bytes: 0, text: "", raw: null });
       }
 
       // Clone before the page is given the response. If the page starts
       // reading first, response.clone() fails and a streamed reply is missed.
       return nativeFetch.apply(this, arguments).then((response) => {
+        try {
+          readTimeline(url, response);
+        } catch {
+          /* a timeline clone must not break the page */
+        }
         let contentLength = NaN;
         try {
           contentLength = parseInt(response.headers.get("content-length") || "", 10);
@@ -302,21 +447,90 @@ export default defineContentScript({
             copy = null;
           }
         }
-        bodyPreview.then((preview) => {
+        let rpcCopy = null;
+        if (keepRaw && response.body) {
           try {
-            observeFetch(url, method, preview, response, copy);
+            rpcCopy = response.clone();
+          } catch {
+            rpcCopy = null;
+          }
+        }
+        bodyPreview.then((preview) => {
+          let rpcLog = Promise.resolve();
+          try {
+            const logged = observeFetch(url, method, preview, response, copy, requestType);
+            if (logged && typeof logged.then === "function") rpcLog = logged;
           } catch {
             /* counting must not break the page */
           }
+          if (rpcCopy) rpcLog.then(() => debugReadRpc(url, response, rpcCopy)).catch(() => {});
         }).catch(() => {});
         return response;
       });
     };
 
-    function observeFetch(url, method, preview, response, copy) {
-      const recognized = extractPromptInput(preview.text).recognized;
-      debugWire("request", "fetch", url, method, "", preview.text, recognized ? "prompt" : "no");
-      noteUserPrompt(preview.text, url, method);
+    function debugReadRpc(url, response, rpcCopy) {
+      const tracker = openClaudeRpcStream(url);
+      if (!tracker || !rpcCopy.body) return;
+      logDebugLines(tracker.openLines);
+      let type = "";
+      try {
+        type = response.headers.get("content-type") || "";
+      } catch {
+        type = "";
+      }
+      const reader = rpcCopy.body.getReader();
+      let stored = 0;
+      const cap = 2_000_000;
+      const pump = () => reader.read().then(({ done, value }) => {
+        if (done) return tracker.finish().then(logDebugLines);
+        if (value && stored < cap) {
+          const room = cap - stored;
+          const slice = value.byteLength > room ? value.subarray(0, room) : value;
+          stored += slice.byteLength;
+          return tracker.push(slice, type).then((lines) => {
+            logDebugLines(lines);
+            if (stored >= cap) {
+              reader.cancel().catch(() => {});
+              return tracker.finish().then(logDebugLines);
+            }
+            return pump();
+          });
+        }
+        return pump();
+      });
+      pump().catch(() => {});
+    }
+
+    function readTimeline(url, response) {
+      if (bot !== "claude" || !isStreamTimeline(url) || !response || !response.body) return;
+      let copy = null;
+      try {
+        copy = response.clone();
+      } catch {
+        return;
+      }
+      const reader = copy.body.getReader();
+      const pump = () => reader.read().then(({ done, value }) => {
+        if (done) return rpcSession.finish();
+        if (value) return rpcSession.push(value).then(pump);
+        return pump();
+      }).catch(() => {});
+      pump();
+    }
+
+    function observeFetch(url, method, preview, response, copy, requestType) {
+      const perform = bot === "claude" && isPerformAction(url);
+      const recognized = perform
+        ? extractPromptInputBytes(preview.raw).recognized
+        : extractPromptInput(preview.text).recognized;
+      debugWire("request", "fetch", url, method, "", perform ? "" : preview.text, recognized ? "prompt" : "no");
+      if (perform) notePerformAction(preview.raw, url, method);
+      else noteUserPrompt(preview.text, url, method);
+      let rpcLog = Promise.resolve();
+      if (debugEnabled() && bot === "claude" && isClaudeRpc(url)) {
+        rpcLog = debugClaudeRpcRequest({ url, contentType: requestType || "", body: preview.raw }).then(logDebugLines).catch(() => {});
+      }
 
       let contentLength = NaN;
       try {
@@ -325,13 +539,14 @@ export default defineContentScript({
         /* opaque headers */
       }
       const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
-      const isPrompt = countsAsPrompt(bot, url, method, recognized);
+      const rpc = bot === "claude" && isClaudeRpc(url);
+      const isPrompt = !rpc && countsAsPrompt(bot, url, method, recognized);
       const detail = conversationDetail(url);
       const geminiStream = /processsession|streamgenerate|generatecontent/i.test(url);
       const wantText = isPrompt || detail || geminiStream;
       // Files that already declared a size are counted from Content-Length.
       // Read the body when the size is missing, or when the bytes are a turn.
-      if (!copy || (hasContentLength && !wantText)) return;
+      if (!copy || (hasContentLength && !wantText)) return rpcLog;
       readStream(copy.body, wantText, (chunkBytes) => {
         if (hasContentLength || !chunkBytes) return;
         report({
@@ -355,6 +570,7 @@ export default defineContentScript({
         if (assistant) noteAssistantText(assistant);
         else noteUnrecognized(bytes);
       }).catch(() => {});
+      return rpcLog;
     }
 
     function replyFromTransport(url, text, bytes) {
@@ -399,6 +615,17 @@ export default defineContentScript({
 
     const nativeOpen = XMLHttpRequest.prototype.open;
     const nativeSend = XMLHttpRequest.prototype.send;
+    const nativeSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+    XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+      try {
+        if (debugEnabled() && this.__aiMeter && String(name).toLowerCase() === "content-type") {
+          this.__aiMeter.requestType = String(value || "");
+        }
+      } catch {
+        /* debug must not break the page */
+      }
+      return nativeSetHeader.apply(this, arguments);
+    };
     XMLHttpRequest.prototype.open = function (method, url) {
       this.__aiMeter = { method: String(method || "GET").toUpperCase(), url: absoluteUrl(url) };
       if (/processsession|streamgenerate|generatecontent/i.test(this.__aiMeter.url)) geminiStreams.add(this);
@@ -406,19 +633,31 @@ export default defineContentScript({
     };
     XMLHttpRequest.prototype.send = function (body) {
       const meta = this.__aiMeter || { method: "GET", url: "" };
-      describeBody(body instanceof ReadableStream ? null : body).then((preview) => {
-        meta.bodyText = preview.text;
-        noteUserPrompt(preview.text, meta.url, meta.method);
+      const xhr = this;
+      const perform = bot === "claude" && isPerformAction(meta.url);
+      const keepRaw = perform || (debugEnabled() && bot === "claude" && isClaudeRpc(meta.url));
+      let releaseRpc = () => {};
+      if (keepRaw) xhr.__claudeRpcReady = new Promise((resolve) => { releaseRpc = resolve; });
+      describeBody(body instanceof ReadableStream ? null : body, keepRaw, perform).then((preview) => {
+        meta.bodyText = perform ? "" : preview.text;
+        if (perform) notePerformAction(preview.raw, meta.url, meta.method);
+        else noteUserPrompt(preview.text, meta.url, meta.method);
         debugWire(
           "request",
           "xhr",
           meta.url,
           meta.method,
           "",
-          preview.text,
-          extractPromptInput(preview.text).recognized ? "prompt" : "no"
+          perform ? "" : preview.text,
+          (perform ? extractPromptInputBytes(preview.raw).recognized : extractPromptInput(preview.text).recognized) ? "prompt" : "no"
         );
-      }).catch(() => {});
+        if (!keepRaw) return;
+        return debugClaudeRpcRequest({
+          url: meta.url,
+          contentType: meta.requestType || "",
+          body: preview.raw,
+        }).then(logDebugLines).catch(() => {});
+      }).catch(() => {}).then(releaseRpc);
 
       this.__aiMeterSeen = 0;
       this.addEventListener("readystatechange", () => {
@@ -432,6 +671,8 @@ export default defineContentScript({
       this.addEventListener("progress", () => {
         try {
           takeGeminiReply(this);
+          feedClaudeXhr(this, meta, false);
+          feedTimeline(this, meta, false);
           const type = this.responseType || "";
           if (type !== "" && type !== "text") return;
           const headerLen = parseInt(this.getResponseHeader("content-length") || "", 10);
@@ -459,12 +700,83 @@ export default defineContentScript({
         } catch {
           /* response may be unreadable */
         }
+        try {
+          feedClaudeXhr(this, meta, true);
+          feedTimeline(this, meta, true);
+        } catch {
+          /* debug must not break the page */
+        }
         if (debugEnabled() && bot === "gemini" && /processsession|streamgenerate|generatecontent/i.test(meta.url || "")) {
           console.info(`[ai-traffic-debug] gemini-total bytes=${assistantReported}`);
         }
       }, { once: true });
       return nativeSend.apply(this, arguments);
     };
+
+    function feedTimeline(xhr, meta, done) {
+      if (bot !== "claude" || !isStreamTimeline(meta.url || "")) return;
+      const responseType = xhr.responseType || "";
+      try {
+        if (responseType === "" || responseType === "text") {
+          const text = xhr.responseText || "";
+          const prev = xhr.__rpcSeen || 0;
+          if (text.length > prev) {
+            xhr.__rpcSeen = text.length;
+            rpcSession.push(new TextEncoder().encode(text.slice(prev))).catch(() => {});
+          }
+        } else if (done && responseType === "arraybuffer" && xhr.response && !xhr.__rpcSeen) {
+          xhr.__rpcSeen = 1;
+          rpcSession.push(new Uint8Array(xhr.response)).catch(() => {});
+        }
+        if (done) rpcSession.finish().catch(() => {});
+      } catch {
+        /* debug and counting must not break the page */
+      }
+    }
+
+    function feedClaudeXhr(xhr, meta, done) {
+      if (!debugEnabled() || bot !== "claude" || !isClaudeRpc(meta.url || "")) return;
+      const ready = xhr.__claudeRpcReady || Promise.resolve();
+      xhr.__claudeRpcChain = (xhr.__claudeRpcChain || ready).then(() => {
+        if (!xhr.__claudeRpc) {
+          xhr.__claudeRpc = openClaudeRpcStream(meta.url);
+          if (xhr.__claudeRpc) logDebugLines(xhr.__claudeRpc.openLines);
+        }
+        return feedClaudeXhrBody(xhr, meta, done);
+      }).catch(() => {});
+    }
+
+    function feedClaudeXhrBody(xhr, meta, done) {
+      const tracker = xhr.__claudeRpc;
+      if (!tracker) return;
+      let type = "";
+      try {
+        type = xhr.getResponseHeader("content-type") || "";
+      } catch {
+        type = "";
+      }
+      const responseType = xhr.responseType || "";
+      const tasks = [];
+      if (responseType === "" || responseType === "text") {
+        let text = "";
+        try {
+          text = xhr.responseText || "";
+        } catch {
+          text = "";
+        }
+        const prev = xhr.__claudeRpcSeen || 0;
+        if (text.length > prev) {
+          xhr.__claudeRpcSeen = text.length;
+          tasks.push(tracker.push(new TextEncoder().encode(text.slice(prev)), type).then(logDebugLines));
+        }
+      } else if (done && responseType === "arraybuffer" && xhr.response && !xhr.__claudeRpcSeen) {
+        xhr.__claudeRpcSeen = 1;
+        tasks.push(tracker.push(new Uint8Array(xhr.response), type).then(logDebugLines));
+      }
+      if (done) {
+        Promise.all(tasks).then(() => tracker.finish().then(logDebugLines)).catch(() => {});
+      }
+    }
 
     function finishXhr(xhr, meta) {
       let headerLen = NaN;
@@ -474,7 +786,8 @@ export default defineContentScript({
         /* CORS can hide headers */
       }
       const hasContentLength = Number.isFinite(headerLen) && headerLen > 0;
-      const isPrompt = countsAsPrompt(bot, meta.url, meta.method, extractPromptInput(meta.bodyText || "").recognized);
+      const rpc = bot === "claude" && isClaudeRpc(meta.url || "");
+      const isPrompt = !rpc && countsAsPrompt(bot, meta.url, meta.method, extractPromptInput(meta.bodyText || "").recognized);
       const detail = conversationDetail(meta.url);
       const geminiStream = /processsession|streamgenerate|generatecontent/i.test(meta.url || "");
       const wantText = isPrompt || detail || geminiStream;
@@ -672,6 +985,35 @@ export default defineContentScript({
     }
   },
 });
+
+function headerValue(headers, name) {
+  if (!headers) return "";
+  const want = name.toLowerCase();
+  try {
+    if (typeof headers.get === "function") return headers.get(name) || headers.get(want) || "";
+  } catch {
+    /* not a Headers object */
+  }
+  if (Array.isArray(headers)) {
+    const row = headers.find((pair) => pair && String(pair[0]).toLowerCase() === want);
+    return row ? String(row[1] || "") : "";
+  }
+  if (typeof headers === "object") {
+    const key = Object.keys(headers).find((item) => item.toLowerCase() === want);
+    return key ? String(headers[key] || "") : "";
+  }
+  return "";
+}
+
+function rawFromString(value) {
+  const text = String(value);
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) > 255) return new TextEncoder().encode(text);
+  }
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) out[i] = text.charCodeAt(i) & 0xff;
+  return out;
+}
 
 function conversationDetail(url) {
   try {

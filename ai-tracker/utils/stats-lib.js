@@ -73,6 +73,7 @@ function emptyBot() {
     promptInBytes: 0,
     promptOutBytes: 0,
     unrecognizedReplies: 0,
+    unparsedPrompts: 0,
   };
 }
 
@@ -98,6 +99,7 @@ function ensureBot(bucket) {
   bucket.promptInBytes = bucket.promptInBytes || 0;
   bucket.promptOutBytes = bucket.promptOutBytes || 0;
   bucket.unrecognizedReplies = bucket.unrecognizedReplies || 0;
+  bucket.unparsedPrompts = bucket.unparsedPrompts || 0;
   return bucket;
 }
 
@@ -174,6 +176,9 @@ function claudeTurnPath(path) {
   if (/\/(?:retry_)?completion\/?$/.test(path) || path.includes("append_message") || path.includes("/v1/messages")) {
     return true;
   }
+  // RPC sends. A PerformAction without user text is not counted; countsAsPrompt
+  // still requires the body to carry field 2.3.
+  if (/conversationservice\/performaction\/?$/.test(path)) return true;
   if (/\/(?:conversations?|sessions?|cowork)\/[^/]+\/(?:messages?|send|turn|generate|complete|stream|prompt|chat)(?:\/|$)/.test(path)) {
     return true;
   }
@@ -195,6 +200,9 @@ function countsAsPrompt(bot, url, method, bodyRecognized) {
   if (bot === "claude" && bodyRecognized && claudeSocketPath(requestPath(url).path)) return true;
   if (!looksLikePrompt(bot, url, method)) return false;
   if (bot === "gemini") return !!bodyRecognized;
+  if (bot === "claude" && /conversationservice\/performaction\/?$/.test(requestPath(url).path)) {
+    return !!bodyRecognized;
+  }
   return true;
 }
 
@@ -260,6 +268,16 @@ function recordPrompt(stats, bot) {
 
 // A completion-sized body arrived and none of the known reply shapes matched.
 // The count is local only; the share payload does not include it.
+function recordUnparsed(stats, bot, delta) {
+  if (!bot || !delta) return;
+  withPeriods(stats, (bucket) => {
+    const target = bucket.ai[bot];
+    if (!target) return;
+    const next = (target.unparsedPrompts || 0) + delta;
+    target.unparsedPrompts = next > 0 ? next : 0;
+  });
+}
+
 function recordUnrecognized(stats, bot, delta) {
   if (!bot || !delta) return;
   withPeriods(stats, (bucket) => {
@@ -448,6 +466,7 @@ export {
   recordPromptIO,
   recordPrompt,
   recordUnrecognized,
+  recordUnparsed,
   recordReceived,
   addByteTotals,
   trafficBytes,

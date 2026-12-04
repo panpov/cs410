@@ -515,10 +515,12 @@ function textIfPrintable(bytes) {
   }
 }
 
-// Same cap with or without the debug flag. A lower cap dropped real answer
-// leaves once a frame carried the static suggestion lists.
+// Gemini parsing always uses this cap, whether or not debug is on. A lower cap
+// dropped real answer leaves once a frame carried the static suggestion lists.
+// Claude RPC debug passes its own higher cap and does not change this default.
 const PROTO_STRING_CAP = 400;
 const PROTO_LEAF_CAP = 400;
+const DEBUG_PROTO_LEAF_CAP = 2000;
 
 function warnLeafCap(kind, cap) {
   console.warn(`[ai-traffic] ${kind} leaf cap reached (${cap})`);
@@ -650,8 +652,8 @@ function strictMessage(view) {
 // the bytes are themselves a protobuf message, which is how the user text is
 // wrapped inside processSession. Nested slices are messages only when a strict
 // parse consumes them; the top-level buffer is still walked as a message.
-function protoLeaves(bytes) {
-  const cap = PROTO_LEAF_CAP;
+function protoLeaves(bytes, leafCap = PROTO_LEAF_CAP) {
+  const cap = leafCap > 0 ? leafCap : PROTO_LEAF_CAP;
   const out = [];
   let hitCap = false;
   function walk(view, path, depth) {
@@ -706,8 +708,16 @@ function protoLeaves(bytes) {
     return parsed;
   }
   walk(bytes, "", 0);
-  if (hitCap) warnLeafCap("protoLeaves", PROTO_LEAF_CAP);
+  if (hitCap) warnLeafCap("protoLeaves", cap);
   return out;
+}
+
+// Debug-only index for the Claude RPC logger. Production parsing never calls
+// this, and it returns before walking bytes when the debug flag is off.
+function debugProtoLeafIndex(bytes) {
+  if (globalThis.__aiTrafficDebug !== true) return [];
+  if (!bytes || !bytes.length) return [];
+  return protoLeaves(bytes, DEBUG_PROTO_LEAF_CAP);
 }
 
 function usableLeaves(leaves) {
@@ -1084,4 +1094,5 @@ export {
   takeStreamText,
   readGeminiChannel,
   geminiFrameDebug,
+  debugProtoLeafIndex,
 };

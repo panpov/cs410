@@ -1,0 +1,1422 @@
+import * as d3 from 'd3';
+import * as MatterPkg from 'matter-js';
+import * as animePkg from 'animejs';
+import {
+  CHATBOTS,
+  NAMES,
+  COLORS,
+  IMPACT_SCENARIOS,
+  fmtBytes,
+  fmtWh,
+  fmtCo2,
+  fmtWater,
+  fmtTokens,
+  lastHours,
+  lastDays,
+  periodMetric,
+  impactFor,
+  equivalents,
+  sumAi,
+  bytesToTokens,
+  tokensOf,
+  ensureShape,
+  trafficBytes,
+} from './stats-lib.js';
+import { fetchCampusStats, scaleStats } from './firebase-source.js';
+
+const Matter = MatterPkg.default ?? MatterPkg;
+
+function runAnime(targets, props) {
+  try {
+    if (typeof animePkg.animate === "function") {
+      return animePkg.animate(targets, props);
+    }
+    const fn = animePkg.default || animePkg;
+    if (typeof fn === "function") {
+      return fn({ targets, ...props });
+    }
+  } catch {}
+  return null;
+}
+
+function parseHourFromKey(key, fallbackLabel) {
+  if (typeof key === "string" && key.includes("T")) {
+    const parsed = parseInt(key.split("T")[1], 10);
+    if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 23) return parsed;
+  }
+  const fromLabel = parseInt(fallbackLabel, 10);
+  return !Number.isNaN(fromLabel) && fromLabel >= 0 && fromLabel <= 23 ? fromLabel : 0;
+}
+
+const state = {
+  rawStats: null,
+  stats: null,
+  meta: { participantCount: 0, updatedAt: null },
+  scale: "total", // "total" | "avg"
+  scenario: "typical",
+  range: "hours",
+  metric: "tokens",
+  hidden: { chatgpt: false, gemini: false, claude: false, other: true },
+  isolate: null,
+  hovering: false,
+  studioScreen: "ecosystem", // "ecosystem" | "pulse" | "tokens"
+  simPreset: "live",         // "live" | "thriving" | "healthy" | "stressed" | "withering" | "barren"
+  ecoFocus: "all",           // "all" | "forestry" | "car" | "phone"
+};
+
+const SIM_PRESETS = {
+  thriving: {
+    label: "1. Thriving",
+    wh: 0.8,
+    waterMl: 0.9,
+    co2g: 0.31,
+    prompts: 3,
+    tokens: { chatgpt: 0, gemini: 0, claude: 0 },
+  },
+  healthy: {
+    label: "2. Healthy",
+    wh: 2.4,
+    waterMl: 2.6,
+    co2g: 0.95,
+    prompts: 8,
+    tokens: { chatgpt: 48000, gemini: 92000, claude: 48000 },
+  },
+  stressed: {
+    label: "3. Stressed",
+    wh: 12.0,
+    waterMl: 36.0,
+    co2g: 4.70,
+    prompts: 35,
+    tokens: { chatgpt: 98000, gemini: 98000, claude: 180000 },
+  },
+  withering: {
+    label: "4. Withering",
+    wh: 28.0,
+    waterMl: 82.0,
+    co2g: 10.90,
+    prompts: 80,
+    tokens: { chatgpt: 350000, gemini: 200000, claude: 200000 },
+  },
+  barren: {
+    label: "5. Barren",
+    wh: 175.0,
+    waterMl: 150.0,
+    co2g: 67.55,
+    prompts: 500,
+    tokens: { chatgpt: 400000, gemini: 700000, claude: 400000 },
+  },
+};
+
+function applyScale() {
+  const base = ensureShape(state.rawStats);
+  const count = Math.max(1, Number(state.meta?.participantCount) || 1);
+  if (state.scale === "avg" && count > 1) {
+    return scaleStats(base, 1 / count);
+  }
+  return base;
+}
+
+function getStudioImpact(stats) {
+  const real = impactFor(stats, state.scenario);
+  if (state.simPreset === "live" || !SIM_PRESETS[state.simPreset]) {
+    return { ...real, isSim: false, preset: null };
+  }
+  const p = SIM_PRESETS[state.simPreset];
+  return {
+    wh: p.wh,
+    waterMl: p.waterMl,
+    co2g: p.co2g,
+    prompts: p.prompts,
+    byBot: real.byBot,
+    isSim: true,
+    preset: p,
+  };
+}
+
+// ============================================================================
+// SCREEN 1: MACRO ENVIRONMENTAL ECOSYSTEM DIORAMA (D3 + Anime.js)
+// ============================================================================
+
+function getSaplingProfile(wh) {
+  if (wh <= 1.5) {
+    return {
+      stage: "Thriving",
+      skyTop: "#cfe4fa",
+      skyBot: "#eaf4fc",
+      hillBack: "#b7dfc5",
+      hillFront: "#e9d8b8",
+      trunk: "#7c5836",
+      canopy: "#40916c",
+      leafScale: 1,
+      droop: 0,
+      fallen: 0,
+      stumps: 0,
+      mood: "happy",
+      caution: "Campus forest is thriving! Prompt compute is within a sustainable baseline for this view.",
+    };
+  }
+  if (wh <= 3.0) {
+    return {
+      stage: "Healthy",
+      skyTop: "#d5e5f6",
+      skyBot: "#edf3f9",
+      hillBack: "#c5dfca",
+      hillFront: "#e6d4b4",
+      trunk: "#7c5836",
+      canopy: "#52b788",
+      leafScale: 0.92,
+      droop: 4,
+      fallen: 1,
+      stumps: 2,
+      mood: "calm",
+      caution: "Healthy balance. Combining follow-up questions into single prompts saves compute and cooling water.",
+    };
+  }
+  if (wh <= 15.0) {
+    return {
+      stage: "Stressed",
+      skyTop: "#d7dee6",
+      skyBot: "#e9ecef",
+      hillBack: "#d4d6b8",
+      hillFront: "#dfd0b6",
+      trunk: "#70533b",
+      canopy: "#d9ae61",
+      leafScale: 0.78,
+      droop: 11,
+      fallen: 4,
+      stumps: 5,
+      mood: "worried",
+      caution: "Noticeable resource strain: leaves are yellowing and forestry offset demand is climbing.",
+    };
+  }
+  if (wh <= 35.0) {
+    return {
+      stage: "Withering",
+      skyTop: "#c5ccd3",
+      skyBot: "#dde1e5",
+      hillBack: "#c9c5b1",
+      hillFront: "#d4c6b0",
+      trunk: "#634c3d",
+      canopy: "#b58342",
+      leafScale: 0.55,
+      droop: 19,
+      fallen: 7,
+      stumps: 9,
+      mood: "sad",
+      caution: "High environmental cost: data-center evaporative cooling and power draw are withering the grove.",
+    };
+  }
+  return {
+    stage: "Barren",
+    skyTop: "#b2b8c0",
+    skyBot: "#cfd4d9",
+    hillBack: "#b8b4a6",
+    hillFront: "#c5bcb0",
+    trunk: "#594652",
+    canopy: "#8c6d53",
+    leafScale: 0,
+    droop: 26,
+    fallen: 10,
+    stumps: 12,
+    mood: "crying",
+    caution: "Heavy footprint warning: high cumulative inference energy has stripped the sapling bare.",
+  };
+}
+
+function renderEcosystemDiorama(stats) {
+  const impact = getStudioImpact(stats);
+  const eq = equivalents(impact);
+  const prof = getSaplingProfile(impact.wh);
+
+  document.getElementById("ecoStatusBadge").textContent =
+    `${prof.stage} Ecosystem · ${fmtWh(impact.wh)} (${Math.round(impact.prompts).toLocaleString()} prompts)`;
+
+  const svg = d3.select("#ecoSvg");
+  svg.selectAll("*").remove();
+
+  const defs = svg.append("defs");
+  const skyGrad = defs.append("linearGradient")
+    .attr("id", "skyGrad").attr("x1", "0%").attr("y1", "0%").attr("x2", "0%").attr("y2", "100%");
+  skyGrad.append("stop").attr("offset", "0%").attr("stop-color", prof.skyTop);
+  skyGrad.append("stop").attr("offset", "100%").attr("stop-color", prof.skyBot);
+
+  svg.append("rect").attr("width", 960).attr("height", 360).attr("fill", "url(#skyGrad)");
+
+  svg.append("circle")
+    .attr("cx", 110)
+    .attr("cy", 62)
+    .attr("r", 32)
+    .attr("fill", prof.stage === "Barren" ? "#d8dce0" : "#f5e6cc")
+    .attr("opacity", 0.9);
+
+  svg.append("path")
+    .attr("d", "M 0,198 Q 180,178 380,202 Q 660,218 960,188 L 960,360 L 0,360 Z")
+    .attr("fill", prof.hillBack);
+
+  svg.append("path")
+    .attr("d", "M 0,256 Q 320,224 640,254 T 960,244 L 960,360 L 0,360 Z")
+    .attr("fill", prof.hillFront);
+
+  const forestOp = state.ecoFocus === "all" || state.ecoFocus === "forestry" ? 1 : 0.25;
+  const forestG = svg.append("g").attr("opacity", forestOp);
+
+  const treeX = [55, 105, 155, 205, 255, 305, 625, 675, 725, 775, 825, 880];
+  treeX.forEach((x, idx) => {
+    const y = idx < 6
+      ? 224 - Math.sin((x / 960) * Math.PI) * 10
+      : 230 - Math.cos(((960 - x) / 400) * Math.PI * 0.5) * 10;
+    const isStump = idx < prof.stumps;
+    const tg = forestG.append("g").attr("transform", `translate(${x}, ${y})`);
+
+    if (isStump) {
+      tg.append("rect").attr("x", -6).attr("y", -10).attr("width", 12).attr("height", 12).attr("rx", 2).attr("fill", "#8c6239");
+      tg.append("ellipse").attr("cx", 0).attr("cy", -10).attr("rx", 6).attr("ry", 2.5).attr("fill", "#f5e6cc");
+    } else {
+      tg.append("rect").attr("x", -3.5).attr("y", -14).attr("width", 7).attr("height", 16).attr("fill", "#7c5836");
+      tg.append("path")
+        .attr("d", "M 0,-50 L -17,-12 L 17,-12 Z")
+        .attr("fill", prof.canopy)
+        .attr("opacity", 0.9);
+      tg.append("path")
+        .attr("d", "M 0,-64 L -13,-31 L 13,-31 Z")
+        .attr("fill", prof.canopy);
+    }
+  });
+
+  const carOp = state.ecoFocus === "all" || state.ecoFocus === "car" ? 1 : 0.25;
+  const roadG = svg.append("g").attr("opacity", carOp);
+  const roadStartX = 70;
+  const roadEndX = 870;
+  const roadMaxTravel = roadEndX - roadStartX - 38;
+
+  roadG.append("line")
+    .attr("x1", roadStartX).attr("y1", 238).attr("x2", roadEndX).attr("y2", 238)
+    .attr("stroke", "#8c7a66").attr("stroke-width", 3).attr("stroke-dasharray", "8,6");
+
+  const carGroup = roadG.append("g").attr("id", "ecoCarAvatar").attr("transform", `translate(${roadStartX}, 220)`);
+  carGroup.append("rect").attr("x", 0).attr("y", 4).attr("width", 38).attr("height", 12).attr("rx", 4).attr("fill", "#1d3c6a");
+  carGroup.append("path").attr("d", "M 6,4 L 12,-4 L 28,-4 L 33,4 Z").attr("fill", "#4b8bf5");
+  carGroup.append("circle").attr("cx", 9).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
+  carGroup.append("circle").attr("cx", 29).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
+
+  const travelRatio = Math.min(1, Math.max(0, impact.co2g / 65));
+  const travelDist = Math.round(travelRatio * roadMaxTravel);
+  if (travelDist > 0 && carGroup.node()) {
+    runAnime(carGroup.node(), {
+      translateX: [roadStartX, roadStartX + travelDist],
+      translateY: [220, 220],
+      duration: 1600,
+      easing: "easeOutCubic",
+    });
+  }
+
+  const waterOp = state.ecoFocus === "all" || state.ecoFocus === "phone" ? 1 : 0.25;
+
+  const phoneG = svg.append("g").attr("transform", "translate(42, 282)").attr("opacity", waterOp);
+  const totalCharges = Math.max(0, eq.phoneCharges);
+  const fullBatteries = Math.floor(totalCharges);
+  const partialFraction = totalCharges - fullBatteries;
+  const partialBars = partialFraction > 0 ? Math.max(1, Math.min(4, Math.ceil(partialFraction * 4))) : 0;
+
+  for (let i = 0; i < 6; i++) {
+    const px = i * 34;
+    phoneG.append("rect")
+      .attr("x", px + 8).attr("y", -3).attr("width", 8).attr("height", 3).attr("rx", 1)
+      .attr("fill", "#1d3c6a");
+    phoneG.append("rect")
+      .attr("x", px).attr("y", 0).attr("width", 24).attr("height", 44).attr("rx", 4)
+      .attr("fill", "#fbf7f0").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
+
+    let activeBars = 0;
+    if (i < fullBatteries) activeBars = 4;
+    else if (i === fullBatteries) activeBars = partialBars;
+
+    for (let b = 0; b < 4; b++) {
+      const filled = b < activeBars;
+      const barY = 33 - b * 8.5;
+      phoneG.append("rect")
+        .attr("x", px + 3.5)
+        .attr("y", barY)
+        .attr("width", 17)
+        .attr("height", 6)
+        .attr("rx", 1.2)
+        .attr("fill", filled ? "#2f9e44" : "#e2e8f0");
+    }
+  }
+
+  const reservoirMaxMl = 150;
+  const waterDrawnMl = Math.max(0, impact.waterMl);
+  const waterRemainingMl = Math.max(0, reservoirMaxMl - waterDrawnMl);
+  const remainingRatio = waterRemainingMl / reservoirMaxMl;
+
+  const basinG = svg.append("g").attr("transform", "translate(690, 276)").attr("opacity", waterOp);
+
+  basinG.append("rect")
+    .attr("x", 0).attr("y", 0).attr("width", 224).attr("height", 56).attr("rx", 10)
+    .attr("fill", "#d8cfc2").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
+
+  const waterHeight = Math.round(48 * remainingRatio);
+  if (waterHeight > 0) {
+    basinG.append("rect")
+      .attr("class", "water-level")
+      .attr("x", 4)
+      .attr("y", 52 - waterHeight)
+      .attr("width", 216)
+      .attr("height", waterHeight)
+      .attr("rx", 7)
+      .attr("fill", "#4b8bf5")
+      .attr("opacity", 0.82);
+  }
+
+  basinG.append("text")
+    .attr("x", 112).attr("y", 32).attr("text-anchor", "middle")
+    .attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
+    .text(`Water Remaining: ${waterRemainingMl.toFixed(1)} / ${reservoirMaxMl} mL`);
+
+  const saplingG = svg.append("g")
+    .attr("id", "macroSapling")
+    .attr("transform", "translate(480, 295)");
+
+  saplingG.append("ellipse")
+    .attr("cx", 0).attr("cy", 12).attr("rx", 86).attr("ry", 20)
+    .attr("fill", "#d8c3a5").attr("stroke", "#1d3c6a").attr("stroke-width", 1.5);
+
+  saplingG.append("path")
+    .attr("d", "M -11,8 Q -8,-58 0,-118 Q 8,-58 11,8 Z")
+    .attr("fill", prof.trunk);
+  saplingG.append("path")
+    .attr("d", `M -4,-68 Q -38,${-92 + prof.droop * 0.5} -58,${-84 + prof.droop}`)
+    .attr("stroke", prof.trunk).attr("stroke-width", 7).attr("stroke-linecap", "round").attr("fill", "none");
+  saplingG.append("path")
+    .attr("d", `M 4,-74 Q 38,${-98 + prof.droop * 0.5} 58,${-88 + prof.droop}`)
+    .attr("stroke", prof.trunk).attr("stroke-width", 7).attr("stroke-linecap", "round").attr("fill", "none");
+
+  const canopyLeaves = [
+    { x: 0, y: -130, r: 0 },
+    { x: -24, y: -112 + prof.droop * 0.3, r: -30 },
+    { x: 24, y: -112 + prof.droop * 0.3, r: 30 },
+    { x: -46, y: -92 + prof.droop * 0.7, r: -48 },
+    { x: 46, y: -95 + prof.droop * 0.7, r: 48 },
+    { x: -62, y: -82 + prof.droop, r: -65 },
+    { x: 62, y: -85 + prof.droop, r: 65 },
+  ];
+
+  if (prof.leafScale > 0) {
+    const visibleLeaves = canopyLeaves.slice(0, Math.max(1, 7 - Math.floor(prof.fallen / 2)));
+    saplingG.selectAll(".macro-leaf")
+      .data(visibleLeaves)
+      .enter()
+      .append("path")
+      .attr("class", "macro-leaf")
+      .attr("d", "M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z")
+      .attr("fill", prof.canopy)
+      .attr("stroke", "#182840")
+      .attr("stroke-width", 1.2)
+      .attr("stroke-opacity", 0.25)
+      .attr("transform", (d) => `translate(${d.x},${d.y}) rotate(${d.r + prof.droop}) scale(${prof.leafScale})`);
+  }
+
+  const fallenX = [-68, -52, -36, -20, -8, 14, 28, 44, 60, 74].slice(0, prof.fallen);
+  saplingG.selectAll(".fallen-macro")
+    .data(fallenX)
+    .enter()
+    .append("ellipse")
+    .attr("cx", (d) => d)
+    .attr("cy", (d, i) => 10 + (i % 3) * 4)
+    .attr("rx", 9)
+    .attr("ry", 4)
+    .attr("fill", prof.canopy);
+
+  const face = saplingG.append("g").attr("transform", "translate(0, -42)");
+  face.append("circle").attr("cx", -7).attr("cy", 0).attr("r", 2.5).attr("fill", "#182840");
+  face.append("circle").attr("cx", 7).attr("cy", 0).attr("r", 2.5).attr("fill", "#182840");
+
+  if (prof.mood === "happy" || prof.mood === "calm") {
+    face.append("path")
+      .attr("d", "M -6,6 Q 0,13 6,6")
+      .attr("stroke", "#182840").attr("stroke-width", 2).attr("fill", "none");
+  } else if (prof.mood === "worried") {
+    face.append("line")
+      .attr("x1", -6).attr("y1", 9).attr("x2", 6).attr("y2", 7)
+      .attr("stroke", "#182840").attr("stroke-width", 2);
+  } else {
+    face.append("path")
+      .attr("d", "M -6,11 Q 0,4 6,11")
+      .attr("stroke", "#182840").attr("stroke-width", 2).attr("fill", "none");
+  }
+
+  if (prof.mood === "crying") {
+    [-8, 8].forEach((ox, idx) => {
+      const tear = face.append("circle").attr("cx", ox).attr("cy", 5).attr("r", 2.8).attr("fill", "#4b8bf5");
+      tear.append("animate")
+        .attr("attributeName", "cy").attr("values", "5;24;5")
+        .attr("dur", `${1.1 + idx * 0.25}s`).attr("repeatCount", "indefinite");
+    });
+  }
+
+  const miles = eq.carMeters / 1609.34;
+  const carText = miles >= 0.01 ? `${miles.toFixed(2)} miles` : `${Math.round(eq.carMeters)} meters`;
+  const treeHours = (impact.co2g / 2.5).toFixed(1);
+
+  document.getElementById("ecoMetrics").innerHTML = `
+    <div class="studio-metric-card">
+      <div class="k">Smartphone Charges</div>
+      <div class="v">${totalCharges.toFixed(2)}</div>
+      <div class="s">Based on 12 Wh battery (${partialBars * 25}% on active cell)</div>
+    </div>
+    <div class="studio-metric-card">
+      <div class="k">Car Travel Equivalent</div>
+      <div class="v">${carText}</div>
+      <div class="s">EPA average passenger vehicle</div>
+    </div>
+    <div class="studio-metric-card">
+      <div class="k">Campus Forestry Demand</div>
+      <div class="v">${treeHours} tree-hrs</div>
+      <div class="s">${prof.stumps} / 12 virtual grove trees impacted</div>
+    </div>
+    <div class="studio-metric-card">
+      <div class="k">Cooling Water Drawn</div>
+      <div class="v">${fmtWater(waterDrawnMl)}</div>
+      <div class="s">${eq.cups.toFixed(2)} cups drawn · ${waterRemainingMl.toFixed(1)} mL left</div>
+    </div>
+  `;
+  document.getElementById("ecoCaution").textContent = prof.caution;
+}
+
+// ============================================================================
+// SCREEN 2: TEMPORAL PULSE (24-Hour Radial Dial + Stream Wave from 00:00)
+// ============================================================================
+
+function renderTemporalPulse(stats) {
+  const bots = Object.keys(CHATBOTS);
+
+  const hourlyData = Array.from({ length: 24 }, (_, hr) => ({
+    label: `${String(hr).padStart(2, "0")}:00`,
+    hour: hr,
+    chatgpt: 0,
+    gemini: 0,
+    claude: 0,
+    total: 0,
+    dominantBot: null,
+  }));
+
+  if (state.simPreset !== "live" && SIM_PRESETS[state.simPreset]) {
+    for (let hr = 0; hr < 24; hr++) {
+      let cgpt = 0;
+      let gem = 0;
+      let cld = 0;
+
+      if (state.simPreset === "thriving") {
+        if (hr === 10) { cgpt = 3; gem = 1; }
+        else if (hr === 14) { cld = 2; }
+      } else if (state.simPreset === "healthy") {
+        if (hr >= 9 && hr <= 17) {
+          const wave = Math.max(1, Math.round(Math.sin(((hr - 9) / 8) * Math.PI) * 8));
+          cgpt = hr <= 13 ? wave : Math.round(wave * 0.4);
+          gem = hr > 13 ? wave : Math.round(wave * 0.3);
+          cld = Math.round(wave * 0.25);
+        }
+      } else if (state.simPreset === "stressed") {
+        if (hr === 10) { cgpt = 14; gem = 4; }
+        else if (hr === 22) { cld = 15; cgpt = 3; }
+        else if (hr > 10 && hr < 22) { gem = 2; cgpt = 2; }
+      } else if (state.simPreset === "withering") {
+        if (hr >= 13 && hr <= 17) { gem = 22; cgpt = 6; }
+        else if (hr === 2 || hr === 3) { cld = 10; }
+        else { cgpt = 2; }
+      } else if (state.simPreset === "barren") {
+        if (hr >= 0 && hr < 5) {
+          cld = 28 + (hr % 3) * 10;
+          gem = 8;
+        } else if (hr > 12 && hr < 18) {
+          cgpt = 8;
+        } else {
+          cgpt = 1;
+        }
+      }
+
+      const tot = cgpt + gem + cld;
+      let dom = null;
+      if (tot > 0) {
+        if (cld >= cgpt && cld >= gem) dom = "claude";
+        else if (gem >= cgpt && gem >= cld) dom = "gemini";
+        else dom = "chatgpt";
+      }
+
+      hourlyData[hr].chatgpt = cgpt;
+      hourlyData[hr].gemini = gem;
+      hourlyData[hr].claude = cld;
+      hourlyData[hr].total = tot;
+      hourlyData[hr].dominantBot = dom;
+    }
+  } else {
+    const rawHours = lastHours(stats, 24);
+    for (const item of rawHours) {
+      const hr = parseHourFromKey(item.key, item.label);
+      if (!hourlyData[hr]) continue;
+
+      for (const b of bots) {
+        let v = periodMetric(item.period, b, "prompts", state.scenario);
+        if (v === 0) v = periodMetric(item.period, b, "requests", state.scenario);
+        hourlyData[hr][b] += v;
+        hourlyData[hr].total += v;
+      }
+
+      if (hourlyData[hr].total > 0) {
+        const ranked = [
+          ["chatgpt", hourlyData[hr].chatgpt],
+          ["gemini", hourlyData[hr].gemini],
+          ["claude", hourlyData[hr].claude],
+        ].sort((a, b) => b[1] - a[1]);
+        hourlyData[hr].dominantBot = ranked[0][0];
+      }
+    }
+  }
+
+  const maxTotal = Math.max(1, ...hourlyData.map((d) => d.total));
+  const sumTotal = hourlyData.reduce((s, d) => s + d.total, 0);
+  const nightTotal = hourlyData.filter((d) => d.hour >= 0 && d.hour < 5).reduce((s, d) => s + d.total, 0);
+  const nightShare = sumTotal ? (nightTotal / sumTotal) * 100 : 0;
+  const peakSlot = hourlyData.reduce((best, cur) => (cur.total > best.total ? cur : best), hourlyData[0]);
+
+  let persona = "Mindful Day Planner";
+  if (nightShare >= 25 && nightTotal > 0) persona = "Midnight Oil Burner (Sleep Alert)";
+  else if (peakSlot.hour >= 18) persona = "Evening Deep-Diver";
+  else if (sumTotal === 0) persona = "Quiet Observer";
+
+  document.getElementById("pulsePersonaBadge").textContent = `Persona: ${persona}`;
+
+  const dialSvg = d3.select("#pulseDialSvg");
+  dialSvg.selectAll("*").remove();
+
+  const dialG = dialSvg.append("g").attr("transform", "translate(180, 160)");
+  const innerR = 48;
+  const outerR = 124;
+
+  dialG.append("circle")
+    .attr("r", outerR + 14)
+    .attr("fill", "#fbf7f0")
+    .attr("stroke", "#dfd5c5")
+    .attr("stroke-width", 2);
+
+  dialG.append("circle")
+    .attr("r", innerR)
+    .attr("fill", nightShare >= 25 ? "#2b1d3d" : "#f5e6cc")
+    .attr("stroke", "#1d3c6a")
+    .attr("stroke-width", 1.5);
+
+  const angle = d3.scaleLinear().domain([0, 24]).range([0, 2 * Math.PI]);
+  const rad = d3.scaleLinear().domain([0, maxTotal]).range([innerR + 6, outerR]);
+
+  const arc = d3.arc()
+    .innerRadius(innerR + 3)
+    .outerRadius((d) => rad(d.total))
+    .startAngle((d) => angle(d.hour))
+    .endAngle((d) => angle(d.hour + 1) - 0.03)
+    .cornerRadius(3);
+
+  dialG.selectAll(".dial-bar")
+    .data(hourlyData)
+    .enter()
+    .append("path")
+    .attr("class", "dial-bar")
+    .attr("d", arc)
+    .attr("fill", (d) => {
+      if (d.total === 0) return "#dbe4ee";
+      return COLORS[d.dominantBot] || "#1d3c6a";
+    })
+    .on("mousemove", (event, d) => {
+      setTip(`${d.label}\nTotal activity: ${d.total.toFixed(1)}\nChatGPT: ${d.chatgpt.toFixed(1)} · Gemini: ${d.gemini.toFixed(1)} · Claude: ${d.claude.toFixed(1)}`, event);
+    })
+    .on("mouseleave", () => setTip(null));
+
+  [
+    { h: 0, text: "00" },
+    { h: 6, text: "06" },
+    { h: 12, text: "12" },
+    { h: 18, text: "18" },
+  ].forEach((mk) => {
+    const a = angle(mk.h) - Math.PI / 2;
+    dialG.append("text")
+      .attr("x", Math.cos(a) * (outerR + 8))
+      .attr("y", Math.sin(a) * (outerR + 8))
+      .attr("text-anchor", "middle")
+      .attr("dy", "0.35em")
+      .attr("font-size", "11px")
+      .attr("font-weight", "700")
+      .attr("fill", "#182840")
+      .text(mk.text);
+  });
+
+  dialG.append("text")
+    .attr("text-anchor", "middle")
+    .attr("dy", "-0.2em")
+    .attr("font-size", "11px")
+    .attr("fill", nightShare >= 25 ? "#f5e6cc" : "#5c6b7c")
+    .text("PEAK");
+
+  dialG.append("text")
+    .attr("text-anchor", "middle")
+    .attr("dy", "1.0em")
+    .attr("font-size", "14px")
+    .attr("font-weight", "700")
+    .attr("fill", nightShare >= 25 ? "#ffffff" : "#182840")
+    .text(sumTotal ? peakSlot.label : "–");
+
+  const waveSvg = d3.select("#pulseWaveSvg");
+  waveSvg.selectAll("*").remove();
+
+  const margin = { top: 24, right: 20, bottom: 34, left: 38 };
+  const w = 540 - margin.left - margin.right;
+  const h = 320 - margin.top - margin.bottom;
+  const wg = waveSvg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+  const x = d3.scaleLinear().domain([0, 23]).range([0, w]);
+  const y = d3.scaleLinear().domain([0, maxTotal * 1.15]).range([h, 0]);
+
+  const stack = d3.stack().keys(["chatgpt", "gemini", "claude"]);
+  const stackedSeries = stack(hourlyData);
+
+  const area = d3.area()
+    .x((d) => x(d.data.hour))
+    .y0((d) => y(d[0]))
+    .y1((d) => y(d[1]))
+    .curve(d3.curveCatmullRom.alpha(0.5));
+
+  const streamColors = {
+    chatgpt: COLORS.chatgpt,
+    gemini: COLORS.gemini,
+    claude: COLORS.claude,
+  };
+
+  wg.selectAll(".stream-layer")
+    .data(stackedSeries)
+    .enter()
+    .append("path")
+    .attr("class", "stream-layer")
+    .attr("d", area)
+    .attr("fill", (d) => streamColors[d.key])
+    .attr("opacity", 0.82);
+
+  wg.append("g")
+    .attr("transform", `translate(0,${h})`)
+    .call(
+      d3.axisBottom(x)
+        .tickValues([0, 3, 6, 9, 12, 15, 18, 21, 23])
+        .tickFormat((hr) => `${String(Math.round(hr)).padStart(2, "0")}:00`)
+    );
+
+  wg.append("g").call(d3.axisLeft(y).ticks(5));
+
+  document.getElementById("pulseMetrics").innerHTML = `
+    <div class="studio-metric-card">
+      <div class="k">Peak Activity Hour</div>
+      <div class="v">${sumTotal ? peakSlot.label : "None"}</div>
+      <div class="s">${peakSlot.total.toFixed(1)} interactions in peak slot</div>
+    </div>
+    <div class="studio-metric-card">
+      <div class="k">Late-Night Share (12a–5a)</div>
+      <div class="v">${nightShare.toFixed(1)}%</div>
+      <div class="s">${nightTotal.toFixed(1)} late-night interactions</div>
+    </div>
+    <div class="studio-metric-card">
+      <div class="k">Active Hours (00–23h)</div>
+      <div class="v">${hourlyData.filter((d) => d.total > 0).length} / 24h</div>
+      <div class="s">Hours with recorded activity</div>
+    </div>
+    <div class="studio-metric-card">
+      <div class="k">Cadence Status</div>
+      <div class="v">${nightShare >= 25 ? "Late-Night Peak" : "Balanced"}</div>
+      <div class="s">Based on circadian usage window</div>
+    </div>
+  `;
+
+  document.getElementById("pulseCaution").textContent =
+    nightShare >= 25
+      ? "Cautionary Alert: Over a quarter of recorded activity occurs between midnight and 5 AM, a window often associated with late-night cramming and sleep loss."
+      : "Recorded activity is concentrated during standard daytime study hours.";
+}
+
+// ============================================================================
+// SCREEN 3: AI DIET & TOKEN ECONOMY (Matter.js 2D Rigid-Body Physics)
+// ============================================================================
+
+let physicsEngine = null;
+let physicsRender = null;
+let physicsRunner = null;
+let lastPhysicsTokenKey = null;
+
+function stopPhysics() {
+  if (physicsRender && Matter.Render) {
+    Matter.Render.stop(physicsRender);
+  }
+  if (physicsRunner && Matter.Runner) {
+    Matter.Runner.stop(physicsRunner);
+  }
+  physicsEngine = null;
+  physicsRender = null;
+  physicsRunner = null;
+}
+
+function createBotPhysicsBody(x, y, bot) {
+  const radius = 12;
+  if (bot === "gemini") {
+    return Matter.Bodies.circle(x, y, radius, {
+      restitution: 0.35,
+      friction: 0.18,
+      render: { fillStyle: COLORS.gemini, strokeStyle: "#182840", lineWidth: 1.5 },
+    });
+  }
+  if (bot === "claude") {
+    return Matter.Bodies.polygon(x, y, 3, radius + 2, {
+      restitution: 0.35,
+      friction: 0.2,
+      render: { fillStyle: COLORS.claude, strokeStyle: "#182840", lineWidth: 1.5 },
+    });
+  }
+  return Matter.Bodies.rectangle(x, y, radius * 2, radius * 2, {
+    chamfer: { radius: 4 },
+    restitution: 0.3,
+    friction: 0.2,
+    render: { fillStyle: COLORS.chatgpt, strokeStyle: "#182840", lineWidth: 1.5 },
+  });
+}
+
+function allocatePhysicsBodies(botTokens, totalTok, tokensPerBlock, maxBodies) {
+  if (totalTok <= 0) return [];
+  const needed = Math.ceil(totalTok / tokensPerBlock);
+  const count = Math.min(maxBodies, needed);
+  const entries = Object.entries(botTokens).filter(([, v]) => v > 0);
+  if (!entries.length || count <= 0) return [];
+
+  const exacts = entries.map(([bot, tok]) => {
+    const exact = (tok / totalTok) * count;
+    const base = Math.floor(exact);
+    return { bot, rem: exact - base, n: base };
+  });
+
+  let assigned = exacts.reduce((s, item) => s + item.n, 0);
+  exacts.sort((a, b) => b.rem - a.rem);
+  for (let i = 0; i < count - assigned; i++) {
+    exacts[i % exacts.length].n += 1;
+  }
+
+  exacts.sort((a, b) => a.bot.localeCompare(b.bot));
+  const list = [];
+  for (const item of exacts) {
+    for (let i = 0; i < item.n; i++) {
+      list.push(item.bot);
+    }
+  }
+  return list;
+}
+
+function renderTokenPhysics(stats, forceRebuild = false) {
+  const canvas = document.getElementById("tokenCanvas");
+  if (!canvas) return;
+
+  const preset = SIM_PRESETS[state.simPreset];
+  const tokenByBot = {};
+  let totalTokens = 0;
+
+  for (const bot of Object.keys(CHATBOTS)) {
+    if (state.simPreset !== "live" && preset) {
+      tokenByBot[bot] = preset.tokens[bot] || 0;
+    } else {
+      const t = tokensOf(stats.ai[bot] || {});
+      tokenByBot[bot] = t.in + t.out;
+    }
+    totalTokens += tokenByBot[bot];
+  }
+
+  const tokensPerBlock = 2000;
+  const maxBodies = 180;
+  const rawBlocksNeeded = totalTokens > 0 ? Math.ceil(totalTokens / tokensPerBlock) : 0;
+  const isSliced = rawBlocksNeeded > maxBodies;
+  const overloaded = totalTokens > 100000;
+  const maxShownTokens = maxBodies * tokensPerBlock;
+
+  const topBotEntry = Object.entries(tokenByBot).sort((a, b) => b[1] - a[1])[0];
+  const topBotLabel = topBotEntry && topBotEntry[1] > 0 ? NAMES[topBotEntry[0]] : "None yet";
+
+  document.getElementById("tokenLoadBadge").textContent =
+    `${fmtTokens(totalTokens)} Processed · Top: ${topBotLabel}`;
+
+  document.getElementById("tokenPhysicsNote").textContent = isSliced
+    ? `Drag blocks with your mouse · Bucket capped at ${maxBodies} shapes (${fmtTokens(maxShownTokens)} of ${fmtTokens(totalTokens)} shown @ ${fmtTokens(tokensPerBlock)}/shape)`
+    : `Drag blocks with your mouse · ${Math.min(maxBodies, rawBlocksNeeded)} / ${maxBodies} shapes shown (${fmtTokens(tokensPerBlock)}/shape · max ${fmtTokens(maxShownTokens)})`;
+
+  const pages = totalTokens / 350;
+  const gatsbyPct = Math.min(100, (totalTokens / 64000) * 100);
+  const lotrPct = Math.min(100, (totalTokens / 600000) * 100);
+  const hpSeriesPct = Math.min(100, (totalTokens / 1450000) * 100);
+
+  document.getElementById("tokenLiteraryBox").innerHTML = `
+    <div class="book-card">
+      <h3>Printed Book Pages</h3>
+      <div style="font-size:21px;font-weight:750">${pages.toLocaleString(undefined, { maximumFractionDigits: 1 })} pages</div>
+      <div class="sub">Assuming ~350 tokens per standard printed page</div>
+    </div>
+    <div class="book-card">
+      <h3>The Great Gatsby (~64k tok)</h3>
+      <div class="sub">${(totalTokens / 64000).toFixed(2)}× of F. Scott Fitzgerald's novel</div>
+      <div class="book-progress"><div style="width:${gatsbyPct}%"></div></div>
+    </div>
+    <div class="book-card">
+      <h3>The Lord of the Rings Trilogy (~600k tok)</h3>
+      <div class="sub">${lotrPct.toFixed(1)}% of Tolkien's complete 3-volume epic</div>
+      <div class="book-progress"><div style="width:${lotrPct}%"></div></div>
+    </div>
+    <div class="book-card">
+      <h3>Harry Potter Complete 7-Book Series (~1.45M tok)</h3>
+      <div class="sub">${hpSeriesPct.toFixed(1)}% of the entire 7-volume collection</div>
+      <div class="book-progress"><div style="width:${hpSeriesPct}%"></div></div>
+    </div>
+  `;
+
+  document.getElementById("tokenCaution").textContent = overloaded
+    ? `Over 100k tokens in this view (${fmtTokens(totalTokens)} total). Long chat histories re-send context on every turn.`
+    : "Token weight represents both prompts and replies (~4 characters per token). Drag shapes or click '+ Drop Reasoning Burst'.";
+
+  const physicsKey = `${state.simPreset}|${Math.round(totalTokens)}|${Math.round(tokenByBot.chatgpt)}|${Math.round(tokenByBot.gemini)}|${Math.round(tokenByBot.claude)}`;
+  if (!forceRebuild && physicsEngine && lastPhysicsTokenKey === physicsKey) {
+    return;
+  }
+  lastPhysicsTokenKey = physicsKey;
+
+  stopPhysics();
+
+  const engine = Matter.Engine.create();
+  physicsEngine = engine;
+
+  const render = Matter.Render.create({
+    canvas,
+    engine,
+    options: {
+      width: 580,
+      height: 350,
+      wireframes: false,
+      background: "#e6f0fa",
+    },
+  });
+  physicsRender = render;
+
+  const wallColor = overloaded ? "#b84a39" : "#1d3c6a";
+  const wallOpts = {
+    isStatic: true,
+    render: { fillStyle: wallColor },
+  };
+  const floor = Matter.Bodies.rectangle(290, 326, 500, 16, wallOpts);
+  const leftWall = Matter.Bodies.rectangle(48, 206, 16, 256, wallOpts);
+  const rightWall = Matter.Bodies.rectangle(532, 206, 16, 256, wallOpts);
+
+  Matter.Composite.add(engine.world, [floor, leftWall, rightWall]);
+
+  const botQueue = allocatePhysicsBodies(tokenByBot, totalTokens, tokensPerBlock, maxBodies);
+  const bodies = botQueue.map((bot, i) => {
+    const x = 90 + ((i * 37) % 400);
+    const y = -20 - Math.floor(i / 14) * 26;
+    return createBotPhysicsBody(x, y, bot);
+  });
+
+  if (bodies.length) {
+    Matter.Composite.add(engine.world, bodies);
+  }
+
+  const mouse = Matter.Mouse.create(canvas);
+  const mouseConstraint = Matter.MouseConstraint.create(engine, {
+    mouse,
+    constraint: { stiffness: 0.2, render: { visible: false } },
+  });
+  Matter.Composite.add(engine.world, mouseConstraint);
+  render.mouse = mouse;
+
+  Matter.Render.run(render);
+  const runner = Matter.Runner.create();
+  physicsRunner = runner;
+  Matter.Runner.run(runner, engine);
+}
+
+function renderStudio(stats, forcePhysicsRebuild = false) {
+  const panes = {
+    ecosystem: document.getElementById("pane-ecosystem"),
+    pulse: document.getElementById("pane-pulse"),
+    tokens: document.getElementById("pane-tokens"),
+  };
+  for (const [k, el] of Object.entries(panes)) {
+    if (el) el.hidden = k !== state.studioScreen;
+  }
+
+  if (state.studioScreen !== "tokens") {
+    stopPhysics();
+    lastPhysicsTokenKey = null;
+  }
+
+  if (state.studioScreen === "ecosystem") renderEcosystemDiorama(stats);
+  else if (state.studioScreen === "pulse") renderTemporalPulse(stats);
+  else if (state.studioScreen === "tokens") renderTokenPhysics(stats, forcePhysicsRebuild);
+}
+
+// ============================================================================
+// STANDARD DASHBOARD RENDERERS
+// ============================================================================
+
+function fmtMetric(metric, value) {
+  if (metric === "bytes" || metric === "sent" || metric === "received") return fmtBytes(value);
+  if (metric === "energy") return fmtWh(value);
+  if (metric === "water") return fmtWater(value);
+  if (metric === "co2") return fmtCo2(value);
+  if (metric === "tokens") return fmtTokens(value);
+  return Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
+}
+
+function seriesFor() {
+  const stats = state.stats;
+  if (state.range === "hours") return lastHours(stats, 24);
+  if (state.range === "days7") return lastDays(stats, 7);
+  return lastDays(stats, 30);
+}
+
+function tickEvery() {
+  if (state.range === "hours") return 3;
+  if (state.range === "days7") return 1;
+  return 4;
+}
+
+function visibleBots() {
+  const keys = Object.keys(CHATBOTS);
+  if (state.isolate) return keys.filter((k) => k === state.isolate);
+  return keys.filter((k) => !state.hidden[k]);
+}
+
+function showOther() {
+  return false;
+}
+
+function colTotal(period) {
+  let n = 0;
+  for (const bot of visibleBots()) n += periodMetric(period, bot, state.metric, state.scenario);
+  if (showOther()) {
+    if (state.metric === "requests") n += period.nonAi.requests || 0;
+    else if (state.metric === "sent") n += period.nonAi.bytes || 0;
+    else if (state.metric === "received") n += period.nonAi.bytesIn || 0;
+    else n += trafficBytes(period.nonAi);
+  }
+  return n;
+}
+
+function hasAny(series) {
+  return series.some((item) => colTotal(item.period) > 0);
+}
+
+function setTip(html, event) {
+  const tip = document.getElementById("tip");
+  if (!html) {
+    tip.hidden = true;
+    state.hovering = false;
+    return;
+  }
+  state.hovering = true;
+  tip.hidden = false;
+  tip.textContent = html;
+  const pad = 14;
+  let x = event.clientX + pad;
+  let y = event.clientY + pad;
+  const rect = tip.getBoundingClientRect();
+  if (x + rect.width > window.innerWidth - 8) x = event.clientX - rect.width - pad;
+  if (y + rect.height > window.innerHeight - 8) y = event.clientY - rect.height - pad;
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+
+function renderChart() {
+  const el = document.getElementById("chart");
+  const empty = document.getElementById("chartEmpty");
+  const series = seriesFor();
+  el.replaceChildren();
+  const max = Math.max(1, ...series.map((item) => colTotal(item.period)));
+  const every = tickEvery();
+  const bots = visibleBots();
+
+  series.forEach((item, i) => {
+    const col = document.createElement("div");
+    col.className = "col";
+    const stack = document.createElement("div");
+    stack.className = "stack";
+    const parts = [];
+    for (const bot of bots) {
+      const v = periodMetric(item.period, bot, state.metric, state.scenario);
+      parts.push({ bot, v, color: COLORS[bot] });
+    }
+    if (showOther()) {
+      let v = trafficBytes(item.period.nonAi);
+      if (state.metric === "requests") v = item.period.nonAi.requests || 0;
+      else if (state.metric === "sent") v = item.period.nonAi.bytes || 0;
+      else if (state.metric === "received") v = item.period.nonAi.bytesIn || 0;
+      parts.push({ bot: "other", v, color: COLORS.other });
+    }
+    for (const part of parts) {
+      const seg = document.createElement("div");
+      seg.className = "seg-bar";
+      seg.style.background = part.color;
+      seg.style.height = (part.v / max) * 100 + "%";
+      stack.appendChild(seg);
+    }
+    const tick = document.createElement("div");
+    tick.className = "tick";
+    tick.textContent = i % every === 0 ? item.label : "";
+    col.append(stack, tick);
+    col.addEventListener("mousemove", (event) => {
+      const lines = [item.label];
+      for (const part of parts) {
+        if (!part.v) continue;
+        const name = part.bot === "other" ? "Other sites" : NAMES[part.bot];
+        lines.push(`${name}: ${fmtMetric(state.metric, part.v)}`);
+      }
+      if (lines.length === 1) lines.push("No traffic in this bucket");
+      setTip(lines.join("\n"), event);
+    });
+    col.addEventListener("mouseleave", () => setTip(null));
+    el.appendChild(col);
+  });
+
+  if (!hasAny(series)) {
+    empty.hidden = false;
+    empty.textContent = "No aggregated activity recorded in this time window yet.";
+  } else {
+    empty.hidden = true;
+  }
+}
+
+function renderLegend() {
+  const el = document.getElementById("legend");
+  el.replaceChildren();
+  const items = Object.keys(CHATBOTS).map((bot) => ({ id: bot, name: NAMES[bot], color: COLORS[bot] }));
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    const pressed = visibleBots().includes(item.id);
+    btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+    btn.innerHTML = `<i class="swatch" style="background:${item.color}"></i>${item.name}`;
+    btn.addEventListener("click", () => {
+      state.hidden[item.id] = !state.hidden[item.id];
+      state.isolate = null;
+      render(state.stats);
+    });
+    el.appendChild(btn);
+  }
+}
+
+function renderBots(stats, ai) {
+  const bots = document.getElementById("bots");
+  bots.replaceChildren();
+  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => {
+    const t = tokensOf(b);
+    return t.in + t.out;
+  }));
+  const aiTok = tokensOf(ai);
+  const aiTotal = aiTok.in + aiTok.out;
+  const impact = impactFor(stats, state.scenario);
+  for (const [key, bucket] of Object.entries(stats.ai)) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "card bot";
+    card.setAttribute("aria-pressed", state.isolate === key ? "true" : "false");
+    const t = tokensOf(bucket);
+    const botTok = t.in + t.out;
+    const ofAi = aiTotal ? ((botTok / aiTotal) * 100).toFixed(1) : "0.0";
+    card.innerHTML = `
+      <div class="bot-name"><span class="dot" style="background:${COLORS[key]}"></span>${NAMES[key] || key}</div>
+      <div class="bot-bytes">${fmtTokens(botTok)}</div>
+      <div class="l" style="color:var(--muted);font-size:12px">
+        ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${Number(bucket.prompts || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} prompts · ${ofAi}% of AI tokens
+      </div>
+      <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
+        ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
+      </div>
+      <div class="hbar"><div style="width:${(botTok / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
+    `;
+    card.addEventListener("click", () => {
+      state.isolate = state.isolate === key ? null : key;
+      render(stats);
+    });
+    bots.appendChild(card);
+  }
+}
+
+function renderImpact(stats) {
+  const impact = impactFor(stats, state.scenario);
+  const scenario = IMPACT_SCENARIOS[state.scenario];
+  document.getElementById("leadWh").textContent = fmtWh(impact.wh);
+  document.getElementById("leadCo2").textContent = fmtCo2(impact.co2g);
+  document.getElementById("leadWater").textContent = fmtWater(impact.waterMl);
+  document.getElementById("leadNote").textContent = impact.prompts
+    ? `${Number(impact.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })} detected prompts · ${scenario.label}`
+    : "No prompts recorded yet.";
+
+  const seg = document.getElementById("scenarioSeg");
+  if (!seg.dataset.ready) {
+    for (const s of Object.values(IMPACT_SCENARIOS)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.scenario = s.id;
+      btn.textContent = s.label;
+      btn.addEventListener("click", () => {
+        state.scenario = s.id;
+        render(state.stats);
+      });
+      seg.appendChild(btn);
+    }
+    seg.dataset.ready = "1";
+  }
+  for (const btn of seg.querySelectorAll("button")) {
+    btn.setAttribute("aria-pressed", btn.dataset.scenario === state.scenario ? "true" : "false");
+  }
+
+  document.getElementById("scenarioBlurb").textContent = scenario.blurb;
+
+  const grid = document.getElementById("impactGrid");
+  grid.replaceChildren();
+  const cards = [
+    { title: "Electricity", value: fmtWh(impact.wh), sub: "Data-center compute and overhead", art: "images/icon-energy.jpg" },
+    { title: "Carbon dioxide", value: fmtCo2(impact.co2g), sub: "CO₂-equivalent, inference only", art: "images/icon-carbon.jpg" },
+    { title: "Water", value: fmtWater(impact.waterMl), sub: "Mostly evaporative cooling", art: "images/icon-water.jpg" },
+  ];
+  for (const c of cards) {
+    const el = document.createElement("section");
+    el.className = "card impact";
+    el.innerHTML = `<img class="art" src="${c.art}" alt="">
+      <div class="l" style="color:var(--muted);font-size:12px">${c.title}</div>
+      <div class="big">${c.value}</div><div class="mini">${c.sub}</div>`;
+    grid.appendChild(el);
+  }
+
+  const eq = equivalents(impact);
+  const eqEl = document.getElementById("eq");
+  const car = eq.carMeters;
+  const carLabel =
+    car >= 1000 ? (car / 1000).toFixed(1) + " km of average car travel" :
+    car >= 1 ? Math.round(car) + " m of average car travel" :
+    "less than a meter of average car travel";
+  eqEl.replaceChildren();
+  const pills = [
+    `${eq.phoneCharges.toFixed(1)} smartphone charges`,
+    `${eq.ledMinutes.toFixed(0)} min of a 10 W LED bulb`,
+    `${eq.tvSeconds.toFixed(0)} sec of a 100 W TV`,
+    `${eq.cups < 0.05 ? eq.cups.toFixed(3) : eq.cups.toFixed(2)} cups of water`,
+    carLabel,
+  ];
+  if (!impact.prompts) {
+    eqEl.innerHTML = `<span>Equivalents will appear once prompts are recorded.</span>`;
+  } else {
+    for (const p of pills) {
+      const span = document.createElement("span");
+      span.textContent = p;
+      eqEl.appendChild(span);
+    }
+  }
+}
+
+function renderMix(stats) {
+  const mix = document.getElementById("mix");
+  const legend = document.getElementById("mixLegend");
+  mix.replaceChildren();
+  legend.replaceChildren();
+  const parts = Object.keys(CHATBOTS).map((bot) => {
+    const t = tokensOf(stats.ai[bot]);
+    return { name: NAMES[bot], color: COLORS[bot], v: t.in + t.out };
+  });
+  const total = parts.reduce((sum, p) => sum + p.v, 0);
+  for (const p of parts) {
+    const span = document.createElement("span");
+    span.style.background = p.color;
+    span.style.width = total ? (p.v / total) * 100 + "%" : "0";
+    mix.appendChild(span);
+    const lab = document.createElement("span");
+    lab.innerHTML = `<i class="swatch" style="background:${p.color}"></i>${p.name} ${total ? ((p.v / total) * 100).toFixed(1) : "0.0"}%`;
+    legend.appendChild(lab);
+  }
+}
+
+function renderTokens(stats) {
+  const ai = sumAi(stats.ai);
+  const inn = bytesToTokens(ai.promptInBytes);
+  const out = bytesToTokens(ai.promptOutBytes);
+  const total = inn + out;
+  document.getElementById("tokenHeadline").textContent = total ? fmtTokens(total) : "–";
+  document.getElementById("tokenSub").textContent = total
+    ? `${fmtTokens(inn)} estimated in prompts · ${fmtTokens(out)} estimated in replies`
+    : "No token totals recorded yet.";
+
+  const split = document.getElementById("tokenSplit");
+  split.replaceChildren();
+  const inSeg = document.createElement("span");
+  inSeg.className = "split-in";
+  inSeg.style.width = total ? (inn / total) * 100 + "%" : "0";
+  const outSeg = document.createElement("span");
+  outSeg.className = "split-out";
+  outSeg.style.width = total ? (out / total) * 100 + "%" : "0";
+  split.append(inSeg, outSeg);
+
+  const legend = document.getElementById("tokenLegend");
+  legend.innerHTML = `
+    <span><i class="swatch" style="background:#1d3c6a"></i>Input (prompt text)</span>
+    <span><i class="swatch" style="background:#c8964b"></i>Output (reply text)</span>
+  `;
+
+  const rows = document.getElementById("tokenBots");
+  rows.replaceChildren();
+  const maxTok = Math.max(1, ...Object.values(stats.ai).map((b) => tokensOf(b).in + tokensOf(b).out));
+  for (const [key, bucket] of Object.entries(stats.ai)) {
+    const t = tokensOf(bucket);
+    const row = document.createElement("div");
+    row.className = "token-row";
+    const barIn = maxTok ? (t.in / maxTok) * 100 : 0;
+    const barOut = maxTok ? (t.out / maxTok) * 100 : 0;
+    row.innerHTML = `
+      <span>${NAMES[key]}</span>
+      <span class="bar"><i style="width:${barIn}%;background:#1d3c6a"></i><i style="width:${barOut}%;background:${COLORS[key]}"></i></span>
+      <span class="num">${fmtTokens(t.in + t.out)}</span>
+    `;
+    rows.appendChild(row);
+  }
+}
+
+function renderTable(stats) {
+  const days = lastDays(stats, 30);
+  const dayRows = document.getElementById("dayRows");
+  dayRows.replaceChildren();
+  const withData = days.filter((d) => {
+    const ai = sumAi(d.period.ai);
+    return (ai.prompts || 0) > 0 || (ai.promptInBytes || 0) > 0 || (ai.promptOutBytes || 0) > 0;
+  }).reverse();
+  if (!withData.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="8" class="empty">No daily rows recorded yet.</td>`;
+    dayRows.appendChild(tr);
+    return;
+  }
+  for (const item of withData) {
+    const ai = sumAi(item.period.ai);
+    const tok = (bot) => {
+      const t = tokensOf(bot);
+      return t.in + t.out;
+    };
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${item.key}</td>
+      <td class="num">${fmtTokens(tok(item.period.ai.chatgpt))}</td>
+      <td class="num">${fmtTokens(tok(item.period.ai.gemini))}</td>
+      <td class="num">${fmtTokens(tok(item.period.ai.claude))}</td>
+      <td class="num">${Number(ai.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })}</td>
+      <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes))}</td>
+      <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes))}</td>
+      <td class="num">${fmtTokens(bytesToTokens(ai.promptOutBytes))}</td>
+    `;
+    dayRows.appendChild(tr);
+  }
+}
+
+function render(stats, forcePhysicsRebuild = false) {
+  stats = ensureShape(stats);
+  state.stats = stats;
+  const ai = sumAi(stats.ai);
+  const tokIn = bytesToTokens(ai.promptInBytes);
+  const tokOut = bytesToTokens(ai.promptOutBytes);
+  const tokTotal = tokIn + tokOut;
+
+  document.getElementById("share").textContent = tokTotal ? fmtTokens(tokTotal) : "–";
+  document.getElementById("promptTotal").textContent = ai.prompts
+    ? Number(ai.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })
+    : "0";
+  document.getElementById("tokIn").textContent = fmtTokens(tokIn);
+  document.getElementById("tokOut").textContent = fmtTokens(tokOut);
+  document.getElementById("prompts").textContent = Number(ai.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 });
+  document.getElementById("tokTotal").textContent = fmtTokens(tokTotal);
+
+  renderMix(stats);
+  renderBots(stats, ai);
+  renderImpact(stats);
+  renderTokens(stats);
+  renderLegend();
+  renderChart();
+  renderTable(stats);
+  renderStudio(stats, forcePhysicsRebuild);
+}
+
+function wireSeg(id, attr, key, forcePhysics = false) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener("click", (event) => {
+    const btn = event.target.closest("button");
+    if (!btn || !btn.dataset[attr]) return;
+    state[key] = btn.dataset[attr];
+    for (const b of event.currentTarget.querySelectorAll("button")) {
+      b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+    }
+    if (key === "metric") {
+      state.hidden.other = true;
+    }
+    if (key === "scale") {
+      render(applyScale(), true);
+      return;
+    }
+    render(state.stats, forcePhysics);
+  });
+}
+
+async function refresh() {
+  if (state.hovering) return;
+  const btn = document.getElementById("refresh");
+  if (btn) btn.disabled = true;
+  try {
+    const { rawStats, meta } = await fetchCampusStats();
+    state.rawStats = rawStats;
+    state.meta = meta;
+    render(applyScale(), true);
+
+    const updatedStr = meta.updatedAt
+      ? ` · Updated ${new Date(meta.updatedAt).toLocaleString()}`
+      : "";
+    const sinceStr = rawStats.since
+      ? `Earliest submission ${new Date(rawStats.since).toLocaleDateString()}`
+      : "No submissions yet";
+    document.getElementById("since").textContent =
+      `${Number(meta.participantCount || 0).toLocaleString()} anonymous participant(s) · ${sinceStr}${updatedStr}`;
+  } catch (err) {
+    document.getElementById("since").textContent =
+      `Could not load live Firebase aggregate (${err.message}). You can still explore Preview States below.`;
+    if (!state.stats) {
+      render(ensureShape(null), true);
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.getElementById("refresh").addEventListener("click", refresh);
+
+wireSeg("scaleSeg", "scale", "scale", true);
+wireSeg("rangeSeg", "range", "range", false);
+wireSeg("metricSeg", "metric", "metric", false);
+wireSeg("studioTabs", "screen", "studioScreen", true);
+wireSeg("simSeg", "sim", "simPreset", true);
+wireSeg("ecoFocusSeg", "focus", "ecoFocus", false);
+
+document.getElementById("dropBurstBtn").addEventListener("click", () => {
+  if (!physicsEngine) return;
+  const bots = ["chatgpt", "gemini", "claude"];
+  const burst = [];
+  for (let i = 0; i < 8; i++) {
+    const bot = bots[i % bots.length];
+    burst.push(createBotPhysicsBody(140 + Math.random() * 300, -15 - i * 25, bot));
+  }
+  Matter.Composite.add(physicsEngine.world, burst);
+});
+
+document.getElementById("restackTokensBtn").addEventListener("click", () => {
+  if (state.stats) renderTokenPhysics(state.stats, true);
+});
+
+refresh();

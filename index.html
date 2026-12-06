@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campus AI Footprint Showcase — Hamilton College</title>
+  <link rel="stylesheet" href="./dashboard.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "d3": "https://cdn.jsdelivr.net/npm/d3@7/+esm",
+      "matter-js": "https://cdn.jsdelivr.net/npm/matter-js@0.20.0/+esm",
+      "animejs": "https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.es.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="tip" hidden></div>
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <p class="eyebrow">Hamilton College · Public Aggregate Showcase</p>
+        <h1>AI Chatbot Consumption Tracker</h1>
+        <div class="sub" id="since">Loading aggregate campus data…</div>
+      </div>
+      <div class="actions">
+        <button type="button" id="refresh">Refresh</button>
+      </div>
+    </header>
+
+    <section class="card banner">
+      <img src="images/hero-earth.jpg" alt="Stylized earth with leaves, water, and circuit traces">
+      <div class="banner-copy">
+        <strong>Collective campus footprint at a glance</strong>
+        <p>Aggregated anonymous prompt and token totals shared by participating Hamilton College community members, paired with estimated electricity, water, and carbon impact.</p>
+      </div>
+    </section>
+
+    <!-- MACRO-SCALE INTERACTIVE VISUALIZATION STUDIO -->
+    <section class="card studio-card" id="interactiveStudio">
+      <div class="studio-header">
+        <div>
+          <p class="eyebrow" style="margin-bottom:4px">Interactive Footprint Studio</p>
+          <h2 style="margin:0">Visualizing Campus AI Habits</h2>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <!-- Campus Total vs Per-Participant Average -->
+          <div class="seg" id="scaleSeg" aria-label="View scale">
+            <button type="button" data-scale="total" aria-pressed="true">Campus Total</button>
+            <button type="button" data-scale="avg" aria-pressed="false">Per-Participant Avg</button>
+          </div>
+
+          <!-- Screen Switcher Tabs -->
+          <div class="seg" id="studioTabs" role="tablist" aria-label="Interactive visualization screens">
+            <button type="button" data-screen="ecosystem" role="tab" aria-pressed="true">Campus Ecosystem</button>
+            <button type="button" data-screen="pulse" role="tab" aria-pressed="false">Temporal Pulse</button>
+            <button type="button" data-screen="tokens" role="tab" aria-pressed="false">Token Economy</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Demo Simulation Bar -->
+      <div class="sim-bar">
+        <span class="sim-label">Preview State:</span>
+        <div class="seg sim-seg" id="simSeg">
+          <button type="button" data-sim="live" aria-pressed="true">Live Aggregate</button>
+          <button type="button" data-sim="thriving" aria-pressed="false">1. Thriving</button>
+          <button type="button" data-sim="healthy" aria-pressed="false">2. Healthy</button>
+          <button type="button" data-sim="stressed" aria-pressed="false">3. Stressed</button>
+          <button type="button" data-sim="withering" aria-pressed="false">4. Withering</button>
+          <button type="button" data-sim="barren" aria-pressed="false">5. Barren</button>
+        </div>
+      </div>
+
+      <!-- SCREEN 1: Environmental Ecosystem Diorama -->
+      <div class="studio-pane" id="pane-ecosystem">
+        <div class="studio-BannerRow">
+          <div class="studio-status" id="ecoStatusBadge">Thriving Ecosystem</div>
+          <div class="seg" id="ecoFocusSeg">
+            <button type="button" data-focus="all" aria-pressed="true">Full Diorama</button>
+            <button type="button" data-focus="forestry" aria-pressed="false">Forestry &amp; Sapling</button>
+            <button type="button" data-focus="car" aria-pressed="false">Car Miles</button>
+            <button type="button" data-focus="phone" aria-pressed="false">Phone &amp; Water</button>
+          </div>
+        </div>
+        <div class="diorama-stage" id="ecoStage">
+          <svg id="ecoSvg" viewBox="0 0 960 360" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div class="studio-metrics" id="ecoMetrics"></div>
+        <div class="studio-caution" id="ecoCaution"></div>
+      </div>
+
+      <!-- SCREEN 2: Temporal Pulse (24-Hour Dial + Wave Stream) -->
+      <div class="studio-pane" id="pane-pulse" hidden>
+        <div class="studio-BannerRow">
+          <div class="studio-status" id="pulsePersonaBadge">Persona: Mindful Day Planner</div>
+          <div class="shape-legend" id="pulseLegend">
+            <span><i class="leg-sq" style="background:#0f9d76"></i>ChatGPT</span>
+            <span><i class="leg-ci" style="background:#4b8bf5"></i>Gemini</span>
+            <span><i class="leg-tr" style="border-bottom-color:#d97757"></i>Claude</span>
+          </div>
+        </div>
+        <div class="pulse-grid">
+          <div class="pulse-dial-box" id="pulseDialBox">
+            <svg id="pulseDialSvg" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div class="pulse-wave-box" id="pulseWaveBox">
+            <svg id="pulseWaveSvg" viewBox="0 0 540 320" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+        </div>
+        <div class="studio-metrics" id="pulseMetrics"></div>
+        <div class="studio-caution" id="pulseCaution"></div>
+      </div>
+
+      <!-- SCREEN 3: AI Diet & Token Economy (Matter.js 2D Physics) -->
+      <div class="studio-pane" id="pane-tokens" hidden>
+        <div class="studio-BannerRow">
+          <div class="studio-status" id="tokenLoadBadge">Cognitive Load: Light</div>
+          <div class="shape-legend" id="tokenShapeLegend">
+            <span><i class="leg-sq" style="background:#0f9d76"></i>ChatGPT (Square)</span>
+            <span><i class="leg-ci" style="background:#4b8bf5"></i>Gemini (Circle)</span>
+            <span><i class="leg-tr" style="border-bottom-color:#d97757"></i>Claude (Triangle)</span>
+          </div>
+          <div class="actions">
+            <button type="button" id="dropBurstBtn">+ Drop Reasoning Burst</button>
+            <button type="button" id="restackTokensBtn">Re-drop Tokens</button>
+          </div>
+        </div>
+        <div class="physics-grid">
+          <div class="physics-canvas-wrap" id="physicsWrap">
+            <canvas id="tokenCanvas" width="580" height="350"></canvas>
+            <div class="physics-hint" id="tokenPhysicsNote">Drag blocks with your mouse · Bucket holds up to 180 blocks</div>
+          </div>
+          <div class="physics-side" id="tokenLiteraryBox"></div>
+        </div>
+        <div class="studio-caution" id="tokenCaution"></div>
+      </div>
+    </section>
+
+    <div class="hero">
+      <section class="card">
+        <div class="hero-stats">
+          <div>
+            <div class="share" id="share">–</div>
+            <div class="share-label">estimated tokens in prompts and replies</div>
+          </div>
+          <div>
+            <div class="share" id="promptTotal">–</div>
+            <div class="share-label">detected prompts</div>
+          </div>
+        </div>
+        <div class="mix" id="mix"></div>
+        <div class="mix-legend" id="mixLegend"></div>
+        <div class="kpis">
+          <div class="kpi"><div class="n" id="tokIn">–</div><div class="l">Tokens in prompts</div></div>
+          <div class="kpi"><div class="n" id="tokOut">–</div><div class="l">Tokens in replies</div></div>
+          <div class="kpi"><div class="n" id="prompts">–</div><div class="l">Detected prompts</div></div>
+          <div class="kpi"><div class="n" id="tokTotal">–</div><div class="l">Estimated tokens</div></div>
+        </div>
+      </section>
+      <section class="card env-lead">
+        <img class="env-art" src="images/hero-earth.jpg" alt="">
+        <h2>Estimated environmental impact</h2>
+        <p>Measured from reported prompt counts × published per-query factors.</p>
+        <div class="env-nums">
+          <div class="env-row"><span class="l">Electricity</span><span class="n" id="leadWh">–</span></div>
+          <div class="env-row"><span class="l">Carbon (CO₂e)</span><span class="n" id="leadCo2">–</span></div>
+          <div class="env-row"><span class="l">Water (cooling)</span><span class="n" id="leadWater">–</span></div>
+        </div>
+        <p class="mini" id="leadNote" style="color:var(--muted);font-size:12px;margin-top:14px"></p>
+      </section>
+    </div>
+
+    <h2>By chatbot <span class="hint">click a card to isolate it in the charts</span></h2>
+    <div class="bots" id="bots"></div>
+
+    <h2>Impact of detected prompts <span class="hint">choose a factor set</span></h2>
+    <div class="toolbar">
+      <div class="seg" id="scenarioSeg" role="tablist"></div>
+    </div>
+    <p class="sub" id="scenarioBlurb" style="margin:0 0 12px"></p>
+    <div class="impact-grid" id="impactGrid"></div>
+    <div class="eq" id="eq"></div>
+
+    <h2>Estimated token usage <span class="hint">~4 characters per token, from the message text</span></h2>
+    <section class="card" id="tokenCard">
+      <img class="art" src="images/icon-tokens.jpg" alt="">
+      <div class="bot-bytes" id="tokenHeadline">–</div>
+      <div class="sub" id="tokenSub" style="margin-top:4px"></div>
+      <div class="split" id="tokenSplit"></div>
+      <div class="mix-legend" id="tokenLegend"></div>
+      <div class="token-bots" id="tokenBots"></div>
+    </section>
+    <details class="note">
+      <summary>How these numbers are estimated</summary>
+      <p>
+        Participating extensions measure anonymous prompt counts and character lengths (~4 characters per token) across ChatGPT, Gemini, and Claude, and upload aggregate summaries without page URLs, prompt text, or personal identifiers.
+      </p>
+      <p>
+        Environmental impact multiplies prompt counts by published per-prompt factors. Almost all operational impact occurs during data-center inference, and varies substantially by prompt complexity and model configuration.
+      </p>
+      <p>
+        <strong>US-average grid carbon</strong> keeps the same energy and water but applies EPA grid carbon across platforms. <strong>Heavier prompt</strong> uses ~3&nbsp;Wh and higher water/carbon estimates closer to long-context or reasoning workloads.
+      </p>
+      <p>
+        These are order-of-magnitude estimates for text interactions and do not capture multimodal media (images, audio, video).
+      </p>
+    </details>
+
+    <h2>Usage over time</h2>
+    <section class="card chart-card">
+      <div class="toolbar">
+        <div class="seg" id="rangeSeg">
+          <button type="button" data-range="hours" aria-pressed="true">24 hours</button>
+          <button type="button" data-range="days7">7 days</button>
+          <button type="button" data-range="days30">30 days</button>
+        </div>
+        <div class="seg" id="metricSeg">
+          <button type="button" data-metric="tokens" aria-pressed="true">Tokens</button>
+          <button type="button" data-metric="prompts">Prompts</button>
+          <button type="button" data-metric="energy">Electricity</button>
+          <button type="button" data-metric="water">Water</button>
+          <button type="button" data-metric="co2">CO₂</button>
+        </div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="chart" id="chart"></div>
+      <div class="empty" id="chartEmpty" hidden></div>
+    </section>
+
+    <h2>Daily breakdown</h2>
+    <section class="card" style="padding:8px 16px 4px">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th class="num">ChatGPT</th>
+            <th class="num">Gemini</th>
+            <th class="num">Claude</th>
+            <th class="num">Prompts</th>
+            <th class="num">Tokens</th>
+            <th class="num">Input</th>
+            <th class="num">Output</th>
+          </tr>
+        </thead>
+        <tbody id="dayRows"></tbody>
+      </table>
+    </section>
+
+    <p class="foot">
+      Public showcase of aggregated anonymous study submissions. No prompt text, URLs, or personal identifiers are stored or displayed.
+    </p>
+    <p class="foot">Approved by the Hamilton College IRB (F26-056).</p>
+  </div>
+  <script type="module" src="./dashboard.js"></script>
+</body>
+</html>

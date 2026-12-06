@@ -1,8 +1,14 @@
-const { onValueWritten } = require("firebase-functions/v2/database");
-const admin = require("firebase-admin");
+import { onValueWritten } from "firebase-functions/v2/database";
+import { initializeApp, getApps } from "firebase-admin/app";
+import { getDatabase } from "firebase-admin/database";
 
-if (!admin.apps.length) {
-  admin.initializeApp();
+const DATABASE_URL = "https://ai-traffic-app-d5404-default-rtdb.firebaseio.com";
+
+function dbInstance() {
+  if (!getApps().length) {
+    initializeApp({ databaseURL: DATABASE_URL });
+  }
+  return getDatabase();
 }
 
 const BOTS = ["chatgpt", "gemini", "claude"];
@@ -80,7 +86,7 @@ function pruneMap(map, keep) {
   }
 }
 
-async function rebuildAggregate(db) {
+export async function rebuildAggregateNow(db = dbInstance()) {
   const snap = await db.ref("/submissions").once("value");
   const records = snap.val() || {};
 
@@ -139,8 +145,13 @@ async function rebuildAggregate(db) {
   return agg;
 }
 
-exports.rebuildCampusAggregate = onValueWritten("/submissions/{installId}", async () => {
-  await rebuildAggregate(admin.database());
-});
-
-exports.rebuildAggregateNow = rebuildAggregate;
+export const rebuildCampusAggregate = onValueWritten(
+  {
+    ref: "/submissions/{installId}",
+    instance: DATABASE_URL,
+    region: "us-east1",
+  },
+  async () => {
+    await rebuildAggregateNow(dbInstance());
+  },
+);

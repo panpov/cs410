@@ -25,3 +25,5 @@ export const submit = onRequest(
     debugEcho: DEBUG_ECHO_IP,
   }),
 );
+
+export { rebuildCampusAggregate } from "./aggregate.js";

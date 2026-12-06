@@ -1,6 +1,6 @@
 import { CHATBOTS, emptyStats, ensureShape } from './stats-lib.js';
 
-export const FIREBASE_DB_URL = "https://YOUR-PROJECT-ID-default-rtdb.firebaseio.com";
+export const FIREBASE_DB_URL = "https://ai-traffic-app-d5404-default-rtdb.firebaseio.com/";
 const AGGREGATE_URL = `${FIREBASE_DB_URL}/public/campusAggregate.json`;
 
 function hydrateBot(src) {

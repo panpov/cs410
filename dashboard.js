@@ -63,6 +63,28 @@ const state = {
   ecoFocus: "all",           // "all" | "forestry" | "car" | "phone"
 };
 
+// ----------------------------------------------------------------------------
+// ECOSYSTEM LIMITS: edit these to resize the "Campus Ecosystem" diorama.
+// Raise them as campus totals grow so the scene doesn't max out.
+// ----------------------------------------------------------------------------
+// One knob: multiplies every limit below. 1 = the original small-scale scene.
+const ECO_SCALE = 100;
+
+const ECO_LIMITS = {
+  // Full water basin, in mL ("Water Remaining: x / 15,000 mL" at scale 100).
+  waterReservoirMl: 150 * ECO_SCALE,
+  // CO2 in grams at which the car reaches the end of the road.
+  carFullRoadCo2g: 65 * ECO_SCALE,
+  // Electricity in Wh where the sapling moves to the next stage.
+  // At or below `thriving` it is Thriving; above `withering` it is Barren.
+  saplingStageWh: {
+    thriving: 1.5 * ECO_SCALE,
+    healthy: 3 * ECO_SCALE,
+    stressed: 15 * ECO_SCALE,
+    withering: 35 * ECO_SCALE,
+  },
+};
+
 const SIM_PRESETS = {
   thriving: {
     label: "1. Thriving",
@@ -137,7 +159,8 @@ function getStudioImpact(stats) {
 // ============================================================================
 
 function getSaplingProfile(wh) {
-  if (wh <= 1.5) {
+  const stage = ECO_LIMITS.saplingStageWh;
+  if (wh <= stage.thriving) {
     return {
       stage: "Thriving",
       skyTop: "#cfe4fa",
@@ -154,7 +177,7 @@ function getSaplingProfile(wh) {
       caution: "Campus forest is thriving! Prompt compute is within a sustainable baseline for this view.",
     };
   }
-  if (wh <= 3.0) {
+  if (wh <= stage.healthy) {
     return {
       stage: "Healthy",
       skyTop: "#d5e5f6",
@@ -171,7 +194,7 @@ function getSaplingProfile(wh) {
       caution: "Healthy balance. Combining follow-up questions into single prompts saves compute and cooling water.",
     };
   }
-  if (wh <= 15.0) {
+  if (wh <= stage.stressed) {
     return {
       stage: "Stressed",
       skyTop: "#d7dee6",
@@ -188,7 +211,7 @@ function getSaplingProfile(wh) {
       caution: "Noticeable resource strain: leaves are yellowing and forestry offset demand is climbing.",
     };
   }
-  if (wh <= 35.0) {
+  if (wh <= stage.withering) {
     return {
       stage: "Withering",
       skyTop: "#c5ccd3",
@@ -298,7 +321,7 @@ function renderEcosystemDiorama(stats) {
   carGroup.append("circle").attr("cx", 9).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
   carGroup.append("circle").attr("cx", 29).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
 
-  const travelRatio = Math.min(1, Math.max(0, impact.co2g / 65));
+  const travelRatio = Math.min(1, Math.max(0, impact.co2g / ECO_LIMITS.carFullRoadCo2g));
   const travelDist = Math.round(travelRatio * roadMaxTravel);
   if (travelDist > 0 && carGroup.node()) {
     runAnime(carGroup.node(), {
@@ -343,7 +366,7 @@ function renderEcosystemDiorama(stats) {
     }
   }
 
-  const reservoirMaxMl = 150;
+  const reservoirMaxMl = ECO_LIMITS.waterReservoirMl;
   const waterDrawnMl = Math.max(0, impact.waterMl);
   const waterRemainingMl = Math.max(0, reservoirMaxMl - waterDrawnMl);
   const remainingRatio = waterRemainingMl / reservoirMaxMl;
@@ -370,7 +393,7 @@ function renderEcosystemDiorama(stats) {
   basinG.append("text")
     .attr("x", 112).attr("y", 32).attr("text-anchor", "middle")
     .attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
-    .text(`Water Remaining: ${waterRemainingMl.toFixed(1)} / ${reservoirMaxMl} mL`);
+    .text(`Water Remaining: ${waterRemainingMl.toFixed(1)} / ${reservoirMaxMl.toLocaleString()} mL`);
 
   const saplingG = svg.append("g")
     .attr("id", "macroSapling")

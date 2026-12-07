@@ -20,7 +20,6 @@ import {
   bytesToTokens,
   tokensOf,
   ensureShape,
-  trafficBytes,
 } from './stats-lib.js';
 import { fetchCampusStats, scaleStats } from './firebase-source.js';
 
@@ -54,8 +53,8 @@ const state = {
   meta: { participantCount: 0, updatedAt: null },
   scale: "total", // "total" | "avg"
   scenario: "typical",
-  range: "hours",
-  metric: "tokens",
+  range: "day",      // "day" | "week" | "month"
+  metric: "prompts", // "prompts" | "tokens"
   hidden: { chatgpt: false, gemini: false, claude: false, other: true },
   isolate: null,
   hovering: false,
@@ -961,54 +960,6 @@ function renderStudio(stats, forcePhysicsRebuild = false) {
 // STANDARD DASHBOARD RENDERERS
 // ============================================================================
 
-function fmtMetric(metric, value) {
-  if (metric === "bytes" || metric === "sent" || metric === "received") return fmtBytes(value);
-  if (metric === "energy") return fmtWh(value);
-  if (metric === "water") return fmtWater(value);
-  if (metric === "co2") return fmtCo2(value);
-  if (metric === "tokens") return fmtTokens(value);
-  return Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
-}
-
-function seriesFor() {
-  const stats = state.stats;
-  if (state.range === "hours") return lastHours(stats, 24);
-  if (state.range === "days7") return lastDays(stats, 7);
-  return lastDays(stats, 30);
-}
-
-function tickEvery() {
-  if (state.range === "hours") return 3;
-  if (state.range === "days7") return 1;
-  return 4;
-}
-
-function visibleBots() {
-  const keys = Object.keys(CHATBOTS);
-  if (state.isolate) return keys.filter((k) => k === state.isolate);
-  return keys.filter((k) => !state.hidden[k]);
-}
-
-function showOther() {
-  return false;
-}
-
-function colTotal(period) {
-  let n = 0;
-  for (const bot of visibleBots()) n += periodMetric(period, bot, state.metric, state.scenario);
-  if (showOther()) {
-    if (state.metric === "requests") n += period.nonAi.requests || 0;
-    else if (state.metric === "sent") n += period.nonAi.bytes || 0;
-    else if (state.metric === "received") n += period.nonAi.bytesIn || 0;
-    else n += trafficBytes(period.nonAi);
-  }
-  return n;
-}
-
-function hasAny(series) {
-  return series.some((item) => colTotal(item.period) > 0);
-}
-
 function setTip(html, event) {
   const tip = document.getElementById("tip");
   if (!html) {
@@ -1029,58 +980,304 @@ function setTip(html, event) {
   tip.style.top = y + "px";
 }
 
+// ---------------------------------------------------------------------------
+// Usage over time (D / W / M tabs, chatbot chips, stacked bars)
+// ---------------------------------------------------------------------------
+
+const BOT_ORDER = ["chatgpt", "gemini", "claude"]; // bottom to top in each stack
+const BOT_SHAPE = { chatgpt: "leg-sq", gemini: "leg-ci", claude: "leg-tr" };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function dateFromDayKey(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function fmtShortDate(d) {
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function fmtHour(h) {
+  const hh = ((h % 24) + 24) % 24;
+  const n = hh % 12 === 0 ? 12 : hh % 12;
+  return `${n} ${hh < 12 ? "AM" : "PM"}`;
+}
+
+function fmtHourRange(h) {
+  const a = fmtHour(h).split(" ");
+  const b = fmtHour(h + 1).split(" ");
+  return a[1] === b[1] ? `${a[0]}–${b[0]} ${b[1]}` : `${a.join(" ")}–${b.join(" ")}`;
+}
+
+function fmtCompact(v) {
+  const n = Number(v) || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+  if (n >= 1e4) return Math.round(n / 1e3) + "k";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return n.toLocaleString(undefined, { maximumFractionDigits: n >= 10 ? 0 : 1 });
+}
+
+function fmtUsage(v) {
+  if (state.metric === "tokens") return fmtCompact(v);
+  const n = Number(v) || 0;
+  return n.toLocaleString(undefined, { maximumFractionDigits: n >= 100 ? 0 : 1 });
+}
+
+function usageUnit() {
+  return state.metric === "tokens" ? "tokens" : "prompts";
+}
+
+function visibleBots() {
+  if (state.isolate) return [state.isolate];
+  return BOT_ORDER.filter((k) => !state.hidden[k]);
+}
+
+function botValue(period, bot) {
+  return periodMetric(period, bot, state.metric, state.scenario);
+}
+
+function periodValue(period, bots = visibleBots()) {
+  return bots.reduce((sum, bot) => sum + botValue(period, bot), 0);
+}
+
+// One entry per bar: { period, tick (axis label or ""), title (tooltip heading) }.
+function usageSeries(range = state.range) {
+  const stats = state.stats;
+  if (range === "day") {
+    const today = new Date();
+    const prefix = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}T`;
+    const out = [];
+    for (let h = 0; h < 24; h++) {
+      const key = prefix + pad2(h);
+      out.push({
+        key,
+        period: (stats.hours && stats.hours[key]) || null,
+        tick: h % 6 === 0 ? fmtHour(h) : "",
+        title: fmtHourRange(h),
+        hour: h,
+        future: h > today.getHours(),
+      });
+    }
+    return out;
+  }
+  const n = range === "week" ? 7 : 30;
+  return lastDays(stats, n).map((item) => {
+    const d = dateFromDayKey(item.key);
+    let tick = "";
+    if (range === "week") tick = WEEKDAYS[d.getDay()];
+    else if (d.getDay() === 1) tick = fmtShortDate(d); // label Mondays in the 30-day view
+    return {
+      key: item.key,
+      period: item.period,
+      tick,
+      title: `${WEEKDAYS[d.getDay()]}, ${fmtShortDate(d)}`,
+      date: d,
+    };
+  });
+}
+
+// Round the axis top to 1, 2, 3, 4, 5, 6, 8 or 10 × 10^k so the midpoint is a clean number too.
+function niceTop(max) {
+  if (!(max > 0)) return state.metric === "tokens" ? 1000 : 10;
+  const pow = Math.pow(10, Math.floor(Math.log10(max)));
+  for (const step of [1, 2, 3, 4, 5, 6, 8, 10]) {
+    if (step * pow >= max) return step * pow;
+  }
+  return 10 * pow;
+}
+
+// A bar with 4px rounded top corners and a square base.
+function roundedTopPath(x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h));
+  return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`;
+}
+
+function renderUsageHeader(series) {
+  const bots = visibleBots();
+  const total = series.reduce((s, item) => s + (item.period ? periodValue(item.period, bots) : 0), 0);
+  const isoName = state.isolate ? ` · ${NAMES[state.isolate]}` : "";
+  const kicker = document.getElementById("usageKicker");
+  const value = document.getElementById("usageValue");
+  const unit = document.getElementById("usageUnit");
+  const range = document.getElementById("usageRange");
+  unit.textContent = usageUnit();
+
+  if (state.range === "day") {
+    kicker.textContent = "Total" + isoName;
+    value.textContent = fmtUsage(total);
+    range.textContent = "Today";
+  } else {
+    kicker.textContent = "Daily average" + isoName;
+    value.textContent = fmtUsage(total / series.length);
+    const first = series[0].date;
+    const last = series[series.length - 1].date;
+    const startYear = first.getFullYear() !== last.getFullYear() ? `, ${first.getFullYear()}` : "";
+    range.textContent = `${fmtShortDate(first)}${startYear}–${fmtShortDate(last)}, ${last.getFullYear()}`;
+  }
+  return total;
+}
+
+function renderUsagePill(series, total) {
+  const label = document.getElementById("pillLabel");
+  const value = document.getElementById("pillValue");
+  const bots = visibleBots();
+  const values = series.map((item) => (item.period ? periodValue(item.period, bots) : 0));
+  const peak = values.indexOf(Math.max(...values));
+
+  if (state.range === "day") {
+    label.textContent = "Busiest hour";
+    value.textContent = total > 0 ? series[peak].title : "No activity yet today";
+    return;
+  }
+
+  if (state.range === "week") {
+    const prior = lastDays(state.stats, 14).slice(0, 7);
+    const before = prior.reduce((s, item) => s + periodValue(item.period, bots), 0);
+    label.textContent = "Trend";
+    if (!before) {
+      value.textContent = total > 0 ? "No earlier week to compare" : "No activity yet";
+    } else {
+      const pct = ((total - before) / before) * 100;
+      if (Math.abs(pct) < 0.5) value.textContent = "Same as last week";
+      else value.textContent = `${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(0)}% from last week`;
+    }
+    return;
+  }
+
+  if (state.isolate) {
+    const all = series.reduce((s, item) => s + periodValue(item.period, BOT_ORDER), 0);
+    label.textContent = `Share of campus ${usageUnit()}`;
+    value.textContent = all > 0 ? `${((total / all) * 100).toFixed(0)}%` : "–";
+    return;
+  }
+  label.textContent = "Busiest day";
+  value.textContent = total > 0 ? series[peak].title : "No activity yet";
+}
+
 function renderChart() {
   const el = document.getElementById("chart");
   const empty = document.getElementById("chartEmpty");
-  const series = seriesFor();
-  el.replaceChildren();
-  const max = Math.max(1, ...series.map((item) => colTotal(item.period)));
-  const every = tickEvery();
+  const series = usageSeries();
   const bots = visibleBots();
+  const drawBots = BOT_ORDER.filter((b) => bots.includes(b));
+  const total = renderUsageHeader(series);
+  renderUsagePill(series, total);
 
+  const width = Math.max(280, el.clientWidth || 640);
+  const height = 190;
+  const m = { top: 10, right: 46, bottom: 24, left: 1 };
+  const plotW = width - m.left - m.right;
+  const plotH = height - m.top - m.bottom;
+
+  const values = series.map((item) => (item.period ? periodValue(item.period, bots) : 0));
+  const top = niceTop(Math.max(0, ...values));
+  const y = (v) => m.top + plotH - (v / top) * plotH;
+  const band = plotW / series.length;
+  const barW = Math.max(3, Math.min(band * 0.7, 56));
+  const GAP = 2;
+
+  const svg = d3.create("svg")
+    .attr("width", width)
+    .attr("height", height)
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .attr("role", "img")
+    .attr("aria-label", `Stacked bar chart of ${usageUnit()} by chatbot`);
+
+  // Recessive grid: lines at 0, midpoint and top, labels on the right.
+  const grid = svg.append("g").attr("class", "u-grid");
+  for (const v of [0, top / 2, top]) {
+    grid.append("line")
+      .attr("class", v === 0 ? "u-base" : "u-line")
+      .attr("x1", m.left).attr("x2", m.left + plotW)
+      .attr("y1", y(v)).attr("y2", y(v));
+    grid.append("text")
+      .attr("class", "u-ylab")
+      .attr("x", m.left + plotW + 8).attr("y", y(v))
+      .attr("dy", "0.35em")
+      .text(state.metric === "tokens" ? fmtCompact(v) : Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 }));
+  }
+  grid.append("line")
+    .attr("class", "u-line")
+    .attr("x1", m.left).attr("x2", m.left)
+    .attr("y1", m.top).attr("y2", m.top + plotH);
+
+  // Dotted guide and label at each tick.
   series.forEach((item, i) => {
-    const col = document.createElement("div");
-    col.className = "col";
-    const stack = document.createElement("div");
-    stack.className = "stack";
-    const parts = [];
-    for (const bot of bots) {
-      const v = periodMetric(item.period, bot, state.metric, state.scenario);
-      parts.push({ bot, v, color: COLORS[bot] });
-    }
-    if (showOther()) {
-      let v = trafficBytes(item.period.nonAi);
-      if (state.metric === "requests") v = item.period.nonAi.requests || 0;
-      else if (state.metric === "sent") v = item.period.nonAi.bytes || 0;
-      else if (state.metric === "received") v = item.period.nonAi.bytesIn || 0;
-      parts.push({ bot: "other", v, color: COLORS.other });
-    }
-    for (const part of parts) {
-      const seg = document.createElement("div");
-      seg.className = "seg-bar";
-      seg.style.background = part.color;
-      seg.style.height = (part.v / max) * 100 + "%";
-      stack.appendChild(seg);
-    }
-    const tick = document.createElement("div");
-    tick.className = "tick";
-    tick.textContent = i % every === 0 ? item.label : "";
-    col.append(stack, tick);
-    col.addEventListener("mousemove", (event) => {
-      const lines = [item.label];
-      for (const part of parts) {
-        if (!part.v) continue;
-        const name = part.bot === "other" ? "Other sites" : NAMES[part.bot];
-        lines.push(`${name}: ${fmtMetric(state.metric, part.v)}`);
-      }
-      if (lines.length === 1) lines.push("No traffic in this bucket");
-      setTip(lines.join("\n"), event);
-    });
-    col.addEventListener("mouseleave", () => setTip(null));
-    el.appendChild(col);
+    if (!item.tick) return;
+    const x = m.left + i * band + (state.range === "week" ? band / 2 - barW / 2 : 0);
+    grid.append("line")
+      .attr("class", "u-dot")
+      .attr("x1", x).attr("x2", x)
+      .attr("y1", m.top).attr("y2", m.top + plotH + 16);
+    grid.append("text")
+      .attr("class", "u-xlab")
+      .attr("x", x + 4).attr("y", m.top + plotH + 15)
+      .text(item.tick);
   });
 
-  if (!hasAny(series)) {
+  const bars = svg.append("g");
+  series.forEach((item, i) => {
+    const x = m.left + i * band + (band - barW) / 2;
+    const col = bars.append("g").attr("class", "u-col");
+    col.append("rect")
+      .attr("class", "u-hover")
+      .attr("x", m.left + i * band).attr("y", m.top)
+      .attr("width", band).attr("height", plotH);
+
+    const parts = drawBots
+      .map((bot) => ({ bot, v: item.period ? botValue(item.period, bot) : 0 }))
+      .filter((p) => p.v > 0);
+    let base = m.top + plotH;
+    parts.forEach((p, idx) => {
+      const h = (p.v / top) * plotH;
+      const isTop = idx === parts.length - 1;
+      // Every segment above the first gives up 2px at its base as a surface gap.
+      const segH = idx === 0 ? h : Math.max(0, h - GAP);
+      const drawY = base - h;
+      if (segH > 0) {
+        col.append("path")
+          .attr("fill", COLORS[p.bot])
+          .attr("d", isTop
+            ? roundedTopPath(x, drawY, barW, segH, 4)
+            : `M${x},${drawY}h${barW}v${segH}h${-barW}Z`);
+      }
+      base -= h;
+    });
+
+    col.on("mousemove", (event) => {
+      const lines = [item.title];
+      let sum = 0;
+      for (const bot of [...drawBots].reverse()) {
+        const v = item.period ? botValue(item.period, bot) : 0;
+        sum += v;
+        lines.push(`${NAMES[bot]}: ${fmtUsage(v)}`);
+      }
+      if (drawBots.length > 1) lines.push(`Total: ${fmtUsage(sum)} ${usageUnit()}`);
+      if (item.future) lines.push("Later today");
+      setTip(lines.join("\n"), event);
+    });
+    col.on("mouseleave", () => setTip(null));
+  });
+
+  // Dashed average line when a single chatbot is isolated.
+  if (state.isolate && total > 0) {
+    const count = state.range === "day" ? new Date().getHours() + 1 : series.length;
+    const avg = total / count;
+    svg.append("line")
+      .attr("class", "u-avg")
+      .attr("x1", m.left).attr("x2", m.left + plotW)
+      .attr("y1", y(avg)).attr("y2", y(avg))
+      .append("title").text(`Average: ${fmtUsage(avg)} ${usageUnit()} per ${state.range === "day" ? "hour" : "day"}`);
+  }
+
+  el.replaceChildren(svg.node());
+
+  if (!values.some((v) => v > 0)) {
     empty.hidden = false;
     empty.textContent = "No aggregated activity recorded in this time window yet.";
   } else {
@@ -1091,17 +1288,23 @@ function renderChart() {
 function renderLegend() {
   const el = document.getElementById("legend");
   el.replaceChildren();
-  const items = Object.keys(CHATBOTS).map((bot) => ({ id: bot, name: NAMES[bot], color: COLORS[bot] }));
+  const items = [{ id: null, name: "All" }, ...BOT_ORDER.map((bot) => ({ id: bot, name: NAMES[bot] }))];
   for (const item of items) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chip";
-    const pressed = visibleBots().includes(item.id);
-    btn.setAttribute("aria-pressed", pressed ? "true" : "false");
-    btn.innerHTML = `<i class="swatch" style="background:${item.color}"></i>${item.name}`;
+    btn.setAttribute("aria-pressed", state.isolate === item.id ? "true" : "false");
+    if (item.id) {
+      const mark = document.createElement("i");
+      mark.className = BOT_SHAPE[item.id];
+      if (item.id === "claude") mark.style.borderBottomColor = COLORS[item.id];
+      else mark.style.background = COLORS[item.id];
+      btn.appendChild(mark);
+    }
+    btn.append(item.name);
     btn.addEventListener("click", () => {
-      state.hidden[item.id] = !state.hidden[item.id];
-      state.isolate = null;
+      state.isolate = item.id;
+      for (const bot of BOT_ORDER) state.hidden[bot] = false;
       render(state.stats);
     });
     el.appendChild(btn);
@@ -1355,9 +1558,6 @@ function wireSeg(id, attr, key, forcePhysics = false) {
     for (const b of event.currentTarget.querySelectorAll("button")) {
       b.setAttribute("aria-pressed", b === btn ? "true" : "false");
     }
-    if (key === "metric") {
-      state.hidden.other = true;
-    }
     if (key === "scale") {
       render(applyScale(), true);
       return;
@@ -1396,6 +1596,15 @@ async function refresh() {
 }
 
 document.getElementById("refresh").addEventListener("click", refresh);
+
+// Redraw the usage chart when its width changes, so bars fill the card.
+let lastChartWidth = 0;
+new ResizeObserver((entries) => {
+  const w = Math.round(entries[0].contentRect.width);
+  if (!state.stats || w === lastChartWidth) return;
+  lastChartWidth = w;
+  renderChart();
+}).observe(document.getElementById("chart"));
 
 wireSeg("scaleSeg", "scale", "scale", true);
 wireSeg("rangeSeg", "range", "range", false);

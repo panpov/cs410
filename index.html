@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Campus AI Footprint Showcase — Hamilton College</title>
-  <link rel="stylesheet" href="./dashboard.css?v=11">
+  <link rel="stylesheet" href="./dashboard.css?v=12">
   <script type="importmap">
   {
     "imports": {
@@ -126,24 +126,29 @@
     </section>
 
     <div class="hero">
-      <section class="card">
-        <div class="hero-stats">
+      <section class="card summary">
+        <div class="sum-top">
           <div>
-            <div class="share" id="share">–</div>
-            <div class="share-label">estimated tokens in prompts and replies</div>
+            <div class="sum-n" id="promptTotal">–</div>
+            <div class="sum-l">detected prompts</div>
           </div>
           <div>
-            <div class="share" id="promptTotal">–</div>
-            <div class="share-label">detected prompts</div>
+            <div class="sum-n" id="share">–</div>
+            <div class="sum-l">estimated tokens</div>
+          </div>
+          <div class="sum-side">
+            <div><div class="sum-sn" id="tokIn">–</div><div class="sum-l">in prompts</div></div>
+            <div><div class="sum-sn" id="tokOut">–</div><div class="sum-l">in replies</div></div>
           </div>
         </div>
-        <div class="mix" id="mix"></div>
-        <div class="mix-legend" id="mixLegend"></div>
-        <div class="kpis">
-          <div class="kpi"><div class="n" id="tokIn">–</div><div class="l">Tokens in prompts</div></div>
-          <div class="kpi"><div class="n" id="tokOut">–</div><div class="l">Tokens in replies</div></div>
-          <div class="kpi"><div class="n" id="prompts">–</div><div class="l">Detected prompts</div></div>
-          <div class="kpi"><div class="n" id="tokTotal">–</div><div class="l">Estimated tokens</div></div>
+        <div class="bot-table">
+          <div class="bot-head">
+            <span><strong>By chatbot</strong><span class="bot-hint">click a row to isolate it</span></span>
+            <span class="br-share-col">Share of tokens</span>
+            <span class="num">Prompts</span>
+            <span class="num">Tokens</span>
+          </div>
+          <div id="bots"></div>
         </div>
       </section>
       <section class="card env-lead">
@@ -158,9 +163,6 @@
         <p class="mini" id="leadNote" style="color:var(--muted);font-size:12px;margin-top:14px"></p>
       </section>
     </div>
-
-    <h2>By chatbot <span class="hint">click a card to isolate it in the charts</span></h2>
-    <div class="bots" id="bots"></div>
 
     <h2>Usage over time</h2>
     <section class="card chart-card usage">
@@ -210,6 +212,6 @@
     </p>
     <p class="foot">Approved by the Hamilton College IRB (F26-056).</p>
   </div>
-  <script type="module" src="./dashboard.js?v=11"></script>
+  <script type="module" src="./dashboard.js?v=12"></script>
 </body>
 </html>

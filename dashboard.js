@@ -1350,40 +1350,42 @@ function renderLegend() {
   }
 }
 
+// "By chatbot" rows inside the summary card, most tokens first.
 function renderBots(stats, ai) {
-  const bots = document.getElementById("bots");
-  bots.replaceChildren();
-  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => {
-    const t = tokensOf(b);
-    return t.in + t.out;
-  }));
+  const el = document.getElementById("bots");
+  el.replaceChildren();
   const aiTok = tokensOf(ai);
   const aiTotal = aiTok.in + aiTok.out;
-  const impact = impactFor(stats, state.scenario);
-  for (const [key, bucket] of Object.entries(stats.ai)) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "card bot";
-    card.setAttribute("aria-pressed", state.isolate === key ? "true" : "false");
+  const rows = BOT_ORDER.map((key) => {
+    const bucket = stats.ai[key] || {};
     const t = tokensOf(bucket);
-    const botTok = t.in + t.out;
-    const ofAi = aiTotal ? ((botTok / aiTotal) * 100).toFixed(1) : "0.0";
-    card.innerHTML = `
-      <div class="bot-name"><span class="dot" style="background:${COLORS[key]}"></span>${NAMES[key] || key}</div>
-      <div class="bot-bytes">${fmtTokens(botTok)}</div>
-      <div class="l" style="color:var(--muted);font-size:12px">
-        ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${fmtPrompts(bucket.prompts)} prompts · ${ofAi}% of AI tokens
-      </div>
-      <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
-        ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
-      </div>
-      <div class="hbar"><div style="width:${(botTok / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
+    return { key, in: t.in, out: t.out, tok: t.in + t.out, prompts: bucket.prompts || 0 };
+  }).sort((a, b) => b.tok - a.tok);
+
+  for (const r of rows) {
+    const share = aiTotal ? (r.tok / aiTotal) * 100 : 0;
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "bot-row";
+    row.setAttribute("aria-pressed", state.isolate === r.key ? "true" : "false");
+    row.innerHTML = `
+      <span class="br-name">
+        <i class="dot" style="background:${COLORS[r.key]}"></i>
+        <strong>${NAMES[r.key]}</strong>
+        <span class="br-sub">${fmtCompact(r.in)} in · ${fmtCompact(r.out)} out</span>
+      </span>
+      <span class="br-share br-share-col">
+        <span class="br-bar"><i style="width:${share}%;background:${COLORS[r.key]}"></i></span>
+        <span class="br-pct">${share.toFixed(0)}%</span>
+      </span>
+      <span class="br-num">${fmtPrompts(r.prompts)}</span>
+      <span class="br-num br-tok">${fmtCompact(r.tok)}</span>
     `;
-    card.addEventListener("click", () => {
-      state.isolate = state.isolate === key ? null : key;
+    row.addEventListener("click", () => {
+      state.isolate = state.isolate === r.key ? null : r.key;
       render(stats);
     });
-    bots.appendChild(card);
+    el.appendChild(row);
   }
 }
 
@@ -1397,27 +1399,6 @@ function renderImpact(stats) {
   document.getElementById("leadNote").textContent = impact.prompts
     ? `${fmtPrompts(impact.prompts)} detected prompts · ${scenario.label}`
     : "No prompts recorded yet.";
-}
-
-function renderMix(stats) {
-  const mix = document.getElementById("mix");
-  const legend = document.getElementById("mixLegend");
-  mix.replaceChildren();
-  legend.replaceChildren();
-  const parts = Object.keys(CHATBOTS).map((bot) => {
-    const t = tokensOf(stats.ai[bot]);
-    return { name: NAMES[bot], color: COLORS[bot], v: t.in + t.out };
-  });
-  const total = parts.reduce((sum, p) => sum + p.v, 0);
-  for (const p of parts) {
-    const span = document.createElement("span");
-    span.style.background = p.color;
-    span.style.width = total ? (p.v / total) * 100 + "%" : "0";
-    mix.appendChild(span);
-    const lab = document.createElement("span");
-    lab.innerHTML = `<i class="swatch" style="background:${p.color}"></i>${p.name} ${total ? ((p.v / total) * 100).toFixed(1) : "0.0"}%`;
-    legend.appendChild(lab);
-  }
 }
 
 function renderTable(stats) {
@@ -1467,12 +1448,9 @@ function render(stats, forcePhysicsRebuild = false) {
   document.getElementById("promptTotal").textContent = ai.prompts
     ? fmtPrompts(ai.prompts)
     : "0";
-  document.getElementById("tokIn").textContent = fmtTokens(tokIn);
-  document.getElementById("tokOut").textContent = fmtTokens(tokOut);
-  document.getElementById("prompts").textContent = fmtPrompts(ai.prompts);
-  document.getElementById("tokTotal").textContent = fmtTokens(tokTotal);
+  document.getElementById("tokIn").textContent = fmtCompact(tokIn);
+  document.getElementById("tokOut").textContent = fmtCompact(tokOut);
 
-  renderMix(stats);
   renderBots(stats, ai);
   renderImpact(stats);
   renderLegend();

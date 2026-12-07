@@ -1177,10 +1177,12 @@ function renderUsagePill(series, total) {
   if (state.range === "week") {
     const prior = lastDays(state.stats, 14).slice(0, 7);
     const before = prior.reduce((s, item) => s + periodValue(item.period, bots), 0);
-    label.textContent = "Trend";
     if (!before) {
-      value.textContent = total > 0 ? "No earlier week to compare" : "No activity yet";
+      // No earlier week yet: show the busiest day of this week instead.
+      label.textContent = "Busiest day";
+      value.textContent = total > 0 ? series[peak].title : "No activity yet";
     } else {
+      label.textContent = "Trend";
       const pct = ((total - before) / before) * 100;
       if (Math.abs(pct) < 0.5) value.textContent = "Same as last week";
       else value.textContent = `${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(0)}% from last week`;

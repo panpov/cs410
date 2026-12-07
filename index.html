@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Campus AI Footprint Showcase — Hamilton College</title>
-  <link rel="stylesheet" href="./dashboard.css">
+  <link rel="stylesheet" href="./dashboard.css?v=2">
   <script type="importmap">
   {
     "imports": {
@@ -28,14 +28,6 @@
         <button type="button" id="refresh">Refresh</button>
       </div>
     </header>
-
-    <section class="card banner">
-      <img src="images/hero-earth.jpg" alt="Stylized earth with leaves, water, and circuit traces">
-      <div class="banner-copy">
-        <strong>Collective campus footprint at a glance</strong>
-        <p>Aggregated anonymous prompt and token totals shared by participating Hamilton College community members, paired with estimated electricity, water, and carbon impact.</p>
-      </div>
-    </section>
 
     <!-- MACRO-SCALE INTERACTIVE VISUALIZATION STUDIO -->
     <section class="card studio-card" id="interactiveStudio">
@@ -213,8 +205,8 @@
     <section class="card chart-card usage">
       <div class="usage-top">
         <div class="seg usage-tabs" id="rangeSeg" aria-label="Time range">
-          <button type="button" data-range="day" aria-pressed="true" title="Today, by hour">D</button>
-          <button type="button" data-range="week" aria-pressed="false" title="Last 7 days">W</button>
+          <button type="button" data-range="day" aria-pressed="true" title="Today, by hour">Day</button>
+          <button type="button" data-range="week" aria-pressed="false" title="Last 7 days">Week</button>
           <button type="button" data-range="month" aria-pressed="false" title="Last 30 days">M</button>
         </div>
         <div class="seg" id="metricSeg" aria-label="Measure">
@@ -257,6 +249,6 @@
     </p>
     <p class="foot">Approved by the Hamilton College IRB (F26-056).</p>
   </div>
-  <script type="module" src="./dashboard.js"></script>
+  <script type="module" src="./dashboard.js?v=2"></script>
 </body>
 </html>

@@ -76,26 +76,34 @@ function ecoScale() {
 
 function ecoLimits() {
   const k = ecoScale();
+  // Every part of the diorama runs on one limit: 72 Wh per participant
+  // (six 12 Wh phone batteries), times ECO_SCALE in the Campus Total view.
+  const fullWh = 72 * k;
   return {
-    // Full water basin, in mL ("Water Remaining: x / 150 mL" at scale 1).
-    waterReservoirMl: 150 * k,
-    // CO2 in grams at which the car reaches the end of the road.
-    carFullRoadCo2g: 65 * k,
-    // Electricity in Wh where the sapling moves to the next stage.
-    // At or below `thriving` it is Thriving; above `withering` it is Barren.
+    fullWh,
+    // Full water basin, in mL. Campus use runs about 1 mL of water per Wh,
+    // so the basin empties as the last phone fills.
+    waterReservoirMl: 72 * k,
+    // Phone charges each battery icon stands for (6 icons in the scene).
+    chargesPerPhone: k,
+    // CO2 in grams at which the car reaches the end of the road: the CO2 of 72 Wh
+    // at the campus mix (about 0.27 g CO2 per Wh).
+    carFullRoadCo2g: 20 * k,
+    // Electricity in Wh where the sapling moves to the next stage:
+    // 20 / 40 / 60 / 80% of the limit. Below `thriving` it is Thriving;
+    // at or above `withering` it is Barren.
     saplingStageWh: {
-      thriving: 1.5 * k,
-      healthy: 3 * k,
-      stressed: 15 * k,
-      withering: 35 * k,
+      thriving: 0.2 * fullWh,
+      healthy: 0.4 * fullWh,
+      stressed: 0.6 * fullWh,
+      withering: 0.8 * fullWh,
     },
   };
 }
 
-// Preview states. `health` is the share of the scene left intact:
-// water remaining in the basin, and how far the car still has to go.
-// The sapling is placed inside its own stage. Everything follows ecoLimits(),
-// so previews stay correct at any ECO_SCALE and in both views.
+// Preview states. `health` is the share of the 72 Wh limit not yet used.
+// The tree stage, car, phones and water basin all show the same share,
+// and everything follows ecoLimits(), so previews work at any ECO_SCALE and in both views.
 const SIM_PRESETS = {
   thriving: {
     label: "1. Thriving",
@@ -124,15 +132,6 @@ const SIM_PRESETS = {
   },
 };
 
-// Electricity for a preview: the middle of that preset's sapling stage.
-function presetWh(presetId, stage) {
-  if (presetId === "thriving") return stage.thriving / 2;
-  if (presetId === "healthy") return (stage.thriving + stage.healthy) / 2;
-  if (presetId === "stressed") return (stage.healthy + stage.stressed) / 2;
-  if (presetId === "withering") return (stage.stressed + stage.withering) / 2;
-  return stage.withering * 1.5;
-}
-
 // Rough electricity per prompt, used only to show a prompt count for previews.
 const PREVIEW_WH_PER_PROMPT = 0.3;
 
@@ -157,8 +156,10 @@ function getStudioImpact(stats) {
   }
   const p = SIM_PRESETS[state.simPreset];
   const limits = ecoLimits();
-  const used = 1 - p.health;
-  const wh = presetWh(state.simPreset, limits.saplingStageWh);
+  // Every part uses the same share of its limit, so the tree, car, phones and basin agree.
+  // Rounded so 1 - 0.8 is exactly 0.2, not 0.19999…, and lands on the right stage.
+  const used = Math.round((1 - p.health) * 1000) / 1000;
+  const wh = used * limits.fullWh;
   return {
     wh,
     waterMl: used * limits.waterReservoirMl,
@@ -176,7 +177,7 @@ function getStudioImpact(stats) {
 
 function getSaplingProfile(wh) {
   const stage = ecoLimits().saplingStageWh;
-  if (wh <= stage.thriving) {
+  if (wh < stage.thriving) {
     return {
       stage: "Thriving",
       skyTop: "#cfe4fa",
@@ -193,7 +194,7 @@ function getSaplingProfile(wh) {
       caution: "Campus forest is thriving! Prompt compute is within a sustainable baseline for this view.",
     };
   }
-  if (wh <= stage.healthy) {
+  if (wh < stage.healthy) {
     return {
       stage: "Healthy",
       skyTop: "#d5e5f6",
@@ -210,7 +211,7 @@ function getSaplingProfile(wh) {
       caution: "Healthy balance. Combining follow-up questions into single prompts saves compute and cooling water.",
     };
   }
-  if (wh <= stage.stressed) {
+  if (wh < stage.stressed) {
     return {
       stage: "Stressed",
       skyTop: "#d7dee6",
@@ -227,7 +228,7 @@ function getSaplingProfile(wh) {
       caution: "Noticeable resource strain: leaves are yellowing and forestry offset demand is climbing.",
     };
   }
-  if (wh <= stage.withering) {
+  if (wh < stage.withering) {
     return {
       stage: "Withering",
       skyTop: "#c5ccd3",
@@ -349,8 +350,10 @@ function renderEcosystemDiorama(stats) {
 
   const phoneG = svg.append("g").attr("transform", "translate(42, 282)");
   const totalCharges = Math.max(0, eq.phoneCharges);
-  const fullBatteries = Math.floor(totalCharges);
-  const partialFraction = totalCharges - fullBatteries;
+  const chargesPerPhone = ecoLimits().chargesPerPhone;
+  const phoneIcons = totalCharges / chargesPerPhone; // how many of the 6 icons are filled
+  const fullBatteries = Math.floor(phoneIcons);
+  const partialFraction = phoneIcons - fullBatteries;
   const partialBars = partialFraction > 0 ? Math.max(1, Math.min(4, Math.ceil(partialFraction * 4))) : 0;
 
   for (let i = 0; i < 6; i++) {
@@ -497,7 +500,7 @@ function renderEcosystemDiorama(stats) {
     <div class="studio-metric-card">
       <div class="k">Smartphone Charges</div>
       <div class="v">${totalCharges.toFixed(2)}</div>
-      <div class="s">Based on 12 Wh battery (${partialBars * 25}% on active cell)</div>
+      <div class="s">Based on 12 Wh battery${chargesPerPhone > 1 ? ` · each icon = ${chargesPerPhone.toLocaleString()} charges` : ` (${partialBars * 25}% on active cell)`}</div>
     </div>
     <div class="studio-metric-card">
       <div class="k">Car Travel Equivalent</div>

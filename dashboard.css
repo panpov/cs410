@@ -81,23 +81,37 @@ h1, h2, .banner-copy strong {
   gap: 12px;
   margin-bottom: 12px;
 }
-.sim-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  background: var(--bg-buff);
-  border: 1px dashed var(--accent-buff);
-  border-radius: 12px;
-  margin-bottom: 16px;
+/* Preview State menu (bottom right of each studio screen) */
+.sim-menu { position: relative; flex: none; }
+.sim-btn {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  padding: 7px 12px; font-size: 12.5px; color: var(--fg);
+  background: var(--bg-buff); border: 1px dashed var(--accent-buff); border-radius: 10px;
 }
-.sim-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--fg);
+.sim-btn:hover { border-color: var(--accent-buff); filter: brightness(1.06); }
+.sim-btn strong { font-weight: 700; }
+.sim-btn:focus-visible { outline: 2px solid var(--accent-buff); outline-offset: 2px; }
+.sim-caret { font-size: 10px; opacity: 0.8; }
+/* Previewing a state: solid gold, so it's clear the numbers aren't live */
+.sim-btn.is-preview { background: var(--accent-buff); border-style: solid; color: #182840; }
+.sim-pop {
+  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 200px;
+  padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
 }
-.sim-seg { background: var(--card); }
+.sim-pop[hidden] { display: none; }
+.sim-pop-h {
+  padding: 6px 10px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--muted);
+}
+.sim-pop button {
+  display: flex; justify-content: space-between; align-items: center; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--muted); font-size: 13px; text-align: left;
+}
+.sim-pop button:hover, .sim-pop button:focus-visible { background: var(--bg2); color: var(--fg); outline: none; }
+.sim-pop button[aria-pressed="true"] { color: var(--fg); font-weight: 700; }
+.sim-pop button[aria-pressed="true"]::after { content: "\2713"; font-size: 12px; }
 .studio-BannerRow {
   display: flex;
   flex-wrap: wrap;
@@ -197,8 +211,10 @@ h1, h2, .banner-copy strong {
   color: var(--muted);
   margin-top: 2px;
 }
+.studio-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+.studio-foot .studio-caution { flex: 1 1 280px; }
+.studio-foot .sim-menu { margin-left: auto; }
 .studio-caution {
-  margin-top: 12px;
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--bg2);

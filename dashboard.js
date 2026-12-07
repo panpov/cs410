@@ -981,6 +981,7 @@ function renderStudio(stats, forcePhysicsRebuild = false) {
   for (const [k, el] of Object.entries(panes)) {
     if (el) el.hidden = k !== state.studioScreen;
   }
+  syncSimMenu(panes[state.studioScreen]);
 
   if (state.studioScreen !== "tokens") {
     stopPhysics();
@@ -990,6 +991,51 @@ function renderStudio(stats, forcePhysicsRebuild = false) {
   if (state.studioScreen === "ecosystem") renderEcosystemDiorama(stats);
   else if (state.studioScreen === "pulse") renderTemporalPulse(stats);
   else if (state.studioScreen === "tokens") renderTokenPhysics(stats, forcePhysicsRebuild);
+}
+
+// Preview State menu: one menu shared by all three screens. It sits in the open
+// screen's footer, shows the chosen state, and turns gold when not showing live data.
+function syncSimMenu(pane) {
+  const menu = document.getElementById("simMenu");
+  const foot = pane && pane.querySelector(".studio-foot");
+  if (foot && menu.parentElement !== foot) foot.appendChild(menu);
+  const preset = SIM_PRESETS[state.simPreset];
+  document.getElementById("simCurrent").textContent = preset ? preset.label : "Live Aggregate";
+  document.getElementById("simBtn").classList.toggle("is-preview", Boolean(preset));
+}
+
+function setSimMenuOpen(open, focusButton = false) {
+  const btn = document.getElementById("simBtn");
+  const pop = document.getElementById("simSeg");
+  pop.hidden = !open;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    (pop.querySelector('[aria-pressed="true"]') || pop.querySelector("button")).focus();
+  } else if (focusButton) {
+    btn.focus();
+  }
+}
+
+function wireSimMenu() {
+  const btn = document.getElementById("simBtn");
+  const pop = document.getElementById("simSeg");
+  btn.addEventListener("click", () => setSimMenuOpen(pop.hidden));
+  // Picking a state: wireSeg updates state and redraws; this just closes the menu.
+  pop.addEventListener("click", (event) => {
+    if (event.target.closest("button")) setSimMenuOpen(false, true);
+  });
+  pop.addEventListener("keydown", (event) => {
+    const items = [...pop.querySelectorAll("button")];
+    const i = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") items[(i + 1) % items.length].focus();
+    else if (event.key === "ArrowUp") items[(i - 1 + items.length) % items.length].focus();
+    else if (event.key === "Escape") setSimMenuOpen(false, true);
+    else return;
+    event.preventDefault();
+  });
+  document.addEventListener("click", (event) => {
+    if (!pop.hidden && !event.target.closest("#simMenu")) setSimMenuOpen(false);
+  });
 }
 
 // ============================================================================
@@ -1524,6 +1570,7 @@ wireSeg("rangeSeg", "range", "range", false);
 wireSeg("metricSeg", "metric", "metric", false);
 wireSeg("studioTabs", "screen", "studioScreen", true);
 wireSeg("simSeg", "sim", "simPreset", true);
+wireSimMenu();
 
 document.getElementById("dropBurstBtn").addEventListener("click", () => {
   if (!physicsEngine) return;

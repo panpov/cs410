@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Campus AI Footprint Showcase — Hamilton College</title>
-  <link rel="stylesheet" href="./dashboard.css?v=17">
+  <link rel="stylesheet" href="./dashboard.css?v=18">
   <script type="importmap">
   {
     "imports": {
@@ -53,17 +53,22 @@
         </div>
       </div>
 
-      <!-- Demo Simulation Bar -->
-      <div class="sim-bar">
-        <span class="sim-label">Preview State:</span>
-        <div class="seg sim-seg" id="simSeg">
-          <button type="button" data-sim="live" aria-pressed="true">Live Aggregate</button>
-          <button type="button" data-sim="thriving" aria-pressed="false">1. Thriving</button>
-          <button type="button" data-sim="healthy" aria-pressed="false">2. Healthy</button>
-          <button type="button" data-sim="stressed" aria-pressed="false">3. Stressed</button>
-          <button type="button" data-sim="withering" aria-pressed="false">4. Withering</button>
-          <button type="button" data-sim="barren" aria-pressed="false">5. Barren</button>
+      <!-- Preview State menu: the script moves it into the open screen's footer -->
+      <div class="sim-menu" id="simMenu">
+        <div class="sim-pop" id="simSeg" role="menu" aria-label="Preview state" hidden>
+          <div class="sim-pop-h">Preview state</div>
+          <button type="button" role="menuitemradio" data-sim="live" aria-pressed="true">Live Aggregate</button>
+          <button type="button" role="menuitemradio" data-sim="thriving" aria-pressed="false">1. Thriving</button>
+          <button type="button" role="menuitemradio" data-sim="healthy" aria-pressed="false">2. Healthy</button>
+          <button type="button" role="menuitemradio" data-sim="stressed" aria-pressed="false">3. Stressed</button>
+          <button type="button" role="menuitemradio" data-sim="withering" aria-pressed="false">4. Withering</button>
+          <button type="button" role="menuitemradio" data-sim="barren" aria-pressed="false">5. Barren</button>
         </div>
+        <button type="button" class="sim-btn" id="simBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="simSeg">
+          <span class="sim-ic" aria-hidden="true">&#9874;</span>
+          Preview: <strong id="simCurrent">Live Aggregate</strong>
+          <span class="sim-caret" aria-hidden="true">&#9662;</span>
+        </button>
       </div>
 
       <!-- SCREEN 1: Environmental Ecosystem Diorama -->
@@ -75,7 +80,7 @@
           <svg id="ecoSvg" viewBox="0 0 960 360" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
         <div class="studio-metrics" id="ecoMetrics"></div>
-        <div class="studio-caution" id="ecoCaution"></div>
+        <div class="studio-foot"><div class="studio-caution" id="ecoCaution"></div></div>
       </div>
 
       <!-- SCREEN 2: Temporal Pulse (24-Hour Dial + Wave Stream) -->
@@ -97,7 +102,7 @@
           </div>
         </div>
         <div class="studio-metrics" id="pulseMetrics"></div>
-        <div class="studio-caution" id="pulseCaution"></div>
+        <div class="studio-foot"><div class="studio-caution" id="pulseCaution"></div></div>
       </div>
 
       <!-- SCREEN 3: AI Diet & Token Economy (Matter.js 2D Physics) -->
@@ -121,7 +126,7 @@
           </div>
           <div class="physics-side" id="tokenLiteraryBox"></div>
         </div>
-        <div class="studio-caution" id="tokenCaution"></div>
+        <div class="studio-foot"><div class="studio-caution" id="tokenCaution"></div></div>
       </div>
     </section>
 
@@ -212,6 +217,6 @@
     </p>
     <p class="foot">Approved by the Hamilton College IRB (F26-056).</p>
   </div>
-  <script type="module" src="./dashboard.js?v=17"></script>
+  <script type="module" src="./dashboard.js?v=18"></script>
 </body>
 </html>

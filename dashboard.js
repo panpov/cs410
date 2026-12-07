@@ -71,8 +71,12 @@ const state = {
 // The Per-Participant Avg view always uses the original limits (scale 1).
 const ECO_SCALE = 100;
 
+function ecoScale() {
+  return state.scale === "avg" ? 1 : ECO_SCALE;
+}
+
 function ecoLimits() {
-  const k = state.scale === "avg" ? 1 : ECO_SCALE;
+  const k = ecoScale();
   return {
     // Full water basin, in mL ("Water Remaining: x / 150 mL" at scale 1).
     waterReservoirMl: 150 * k,
@@ -89,48 +93,49 @@ function ecoLimits() {
   };
 }
 
+// Preview states. `health` is the share of the scene left intact:
+// water remaining in the basin, and how far the car still has to go.
+// The sapling is placed inside its own stage. Everything follows ecoLimits(),
+// so previews stay correct at any ECO_SCALE and in both views.
 const SIM_PRESETS = {
   thriving: {
     label: "1. Thriving",
-    wh: 0.8,
-    waterMl: 0.9,
-    co2g: 0.31,
-    prompts: 3,
+    health: 1.0,
     tokens: { chatgpt: 0, gemini: 0, claude: 0 },
   },
   healthy: {
     label: "2. Healthy",
-    wh: 2.4,
-    waterMl: 2.6,
-    co2g: 0.95,
-    prompts: 8,
+    health: 0.8,
     tokens: { chatgpt: 48000, gemini: 92000, claude: 48000 },
   },
   stressed: {
     label: "3. Stressed",
-    wh: 12.0,
-    waterMl: 36.0,
-    co2g: 4.70,
-    prompts: 35,
+    health: 0.6,
     tokens: { chatgpt: 98000, gemini: 98000, claude: 180000 },
   },
   withering: {
     label: "4. Withering",
-    wh: 28.0,
-    waterMl: 82.0,
-    co2g: 10.90,
-    prompts: 80,
+    health: 0.4,
     tokens: { chatgpt: 350000, gemini: 200000, claude: 200000 },
   },
   barren: {
     label: "5. Barren",
-    wh: 175.0,
-    waterMl: 150.0,
-    co2g: 67.55,
-    prompts: 500,
+    health: 0.2,
     tokens: { chatgpt: 400000, gemini: 700000, claude: 400000 },
   },
 };
+
+// Electricity for a preview: the middle of that preset's sapling stage.
+function presetWh(presetId, stage) {
+  if (presetId === "thriving") return stage.thriving / 2;
+  if (presetId === "healthy") return (stage.thriving + stage.healthy) / 2;
+  if (presetId === "stressed") return (stage.healthy + stage.stressed) / 2;
+  if (presetId === "withering") return (stage.stressed + stage.withering) / 2;
+  return stage.withering * 1.5;
+}
+
+// Rough electricity per prompt, used only to show a prompt count for previews.
+const PREVIEW_WH_PER_PROMPT = 0.3;
 
 function applyScale() {
   const base = ensureShape(state.rawStats);
@@ -147,11 +152,14 @@ function getStudioImpact(stats) {
     return { ...real, isSim: false, preset: null };
   }
   const p = SIM_PRESETS[state.simPreset];
+  const limits = ecoLimits();
+  const used = 1 - p.health;
+  const wh = presetWh(state.simPreset, limits.saplingStageWh);
   return {
-    wh: p.wh,
-    waterMl: p.waterMl,
-    co2g: p.co2g,
-    prompts: p.prompts,
+    wh,
+    waterMl: used * limits.waterReservoirMl,
+    co2g: used * limits.carFullRoadCo2g,
+    prompts: Math.round(wh / PREVIEW_WH_PER_PROMPT),
     byBot: real.byBot,
     isSim: true,
     preset: p,

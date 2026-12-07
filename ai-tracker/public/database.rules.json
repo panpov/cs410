@@ -1,6 +1,12 @@
 {
   "rules": {
     ".read": false,
-    ".write": false
+    ".write": false,
+    "public": {
+      "campusAggregate": {
+        ".read": true,
+        ".write": false
+      }
+    }
   }
 }

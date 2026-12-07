@@ -1135,7 +1135,8 @@ function roundedTopPath(x, y, w, h, r) {
 function renderUsageHeader(series) {
   const bots = visibleBots();
   const total = series.reduce((s, item) => s + (item.period ? periodValue(item.period, bots) : 0), 0);
-  const isoName = state.isolate ? ` · ${NAMES[state.isolate]}` : "";
+  const isoName = (state.isolate ? ` · ${NAMES[state.isolate]}` : "")
+    + (state.scale === "avg" ? " · per participant" : "");
   const kicker = document.getElementById("usageKicker");
   const value = document.getElementById("usageValue");
   const unit = document.getElementById("usageUnit");

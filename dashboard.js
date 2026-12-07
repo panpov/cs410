@@ -64,26 +64,30 @@ const state = {
 };
 
 // ----------------------------------------------------------------------------
-// ECOSYSTEM LIMITS: edit these to resize the "Campus Ecosystem" diorama.
+// ECOSYSTEM LIMITS: edit ECO_SCALE to resize the "Campus Ecosystem" diorama.
 // Raise them as campus totals grow so the scene doesn't max out.
 // ----------------------------------------------------------------------------
-// One knob: multiplies every limit below. 1 = the original small-scale scene.
+// One knob: multiplies every limit below for the Campus Total view.
+// The Per-Participant Avg view always uses the original limits (scale 1).
 const ECO_SCALE = 100;
 
-const ECO_LIMITS = {
-  // Full water basin, in mL ("Water Remaining: x / 15,000 mL" at scale 100).
-  waterReservoirMl: 150 * ECO_SCALE,
-  // CO2 in grams at which the car reaches the end of the road.
-  carFullRoadCo2g: 65 * ECO_SCALE,
-  // Electricity in Wh where the sapling moves to the next stage.
-  // At or below `thriving` it is Thriving; above `withering` it is Barren.
-  saplingStageWh: {
-    thriving: 1.5 * ECO_SCALE,
-    healthy: 3 * ECO_SCALE,
-    stressed: 15 * ECO_SCALE,
-    withering: 35 * ECO_SCALE,
-  },
-};
+function ecoLimits() {
+  const k = state.scale === "avg" ? 1 : ECO_SCALE;
+  return {
+    // Full water basin, in mL ("Water Remaining: x / 150 mL" at scale 1).
+    waterReservoirMl: 150 * k,
+    // CO2 in grams at which the car reaches the end of the road.
+    carFullRoadCo2g: 65 * k,
+    // Electricity in Wh where the sapling moves to the next stage.
+    // At or below `thriving` it is Thriving; above `withering` it is Barren.
+    saplingStageWh: {
+      thriving: 1.5 * k,
+      healthy: 3 * k,
+      stressed: 15 * k,
+      withering: 35 * k,
+    },
+  };
+}
 
 const SIM_PRESETS = {
   thriving: {
@@ -159,7 +163,7 @@ function getStudioImpact(stats) {
 // ============================================================================
 
 function getSaplingProfile(wh) {
-  const stage = ECO_LIMITS.saplingStageWh;
+  const stage = ecoLimits().saplingStageWh;
   if (wh <= stage.thriving) {
     return {
       stage: "Thriving",
@@ -321,7 +325,7 @@ function renderEcosystemDiorama(stats) {
   carGroup.append("circle").attr("cx", 9).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
   carGroup.append("circle").attr("cx", 29).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
 
-  const travelRatio = Math.min(1, Math.max(0, impact.co2g / ECO_LIMITS.carFullRoadCo2g));
+  const travelRatio = Math.min(1, Math.max(0, impact.co2g / ecoLimits().carFullRoadCo2g));
   const travelDist = Math.round(travelRatio * roadMaxTravel);
   if (travelDist > 0 && carGroup.node()) {
     runAnime(carGroup.node(), {
@@ -366,7 +370,7 @@ function renderEcosystemDiorama(stats) {
     }
   }
 
-  const reservoirMaxMl = ECO_LIMITS.waterReservoirMl;
+  const reservoirMaxMl = ecoLimits().waterReservoirMl;
   const waterDrawnMl = Math.max(0, impact.waterMl);
   const waterRemainingMl = Math.max(0, reservoirMaxMl - waterDrawnMl);
   const remainingRatio = waterRemainingMl / reservoirMaxMl;
@@ -393,7 +397,7 @@ function renderEcosystemDiorama(stats) {
   basinG.append("text")
     .attr("x", 112).attr("y", 32).attr("text-anchor", "middle")
     .attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
-    .text(`Water Remaining: ${waterRemainingMl.toFixed(1)} / ${reservoirMaxMl.toLocaleString()} mL`);
+    .text(`Water Remaining: ${waterRemainingMl.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / ${reservoirMaxMl.toLocaleString()} mL`);
 
   const saplingG = svg.append("g")
     .attr("id", "macroSapling")

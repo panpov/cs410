@@ -300,8 +300,8 @@ h1, h2, .banner-copy strong {
 }
 .env-lead { position: relative; overflow: hidden; }
 .env-lead .env-art {
-  width: 100%; height: 110px; object-fit: cover; object-position: 60% 45%;
-  border-radius: 12px; margin: 0 0 14px; display: block;
+  width: 100%; height: 84px; object-fit: cover; object-position: 60% 45%;
+  border-radius: 12px; margin: 0 0 12px; display: block;
 }
 .split {
   display: flex; height: 16px; border-radius: 99px; overflow: hidden;
@@ -340,7 +340,9 @@ button:disabled:hover { border-color: var(--line); }
   box-shadow: var(--shadow);
   padding: 20px 22px;
 }
-.hero { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; }
+/* Below this width the summary's top line can't fit beside the impact card: stack them. */
+@media (max-width: 980px) { .hero { grid-template-columns: 1fr; } }
 @media (max-width: 840px) {
   .hero, .banner { grid-template-columns: 1fr; }
   .banner img { height: 140px; }
@@ -389,11 +391,11 @@ button:disabled:hover { border-color: var(--line); }
   .br-sub { flex-basis: 100%; padding-left: 17px; }
   .sum-side { margin-left: 0; }
 }
-.env-lead h2 { margin: 0 0 4px; font-size: 16px; }
-.env-lead p { margin: 0; color: var(--muted); font-size: 13px; }
-.env-nums { display: grid; gap: 12px; margin-top: 16px; }
+.env-lead h2 { margin: 0 0 4px; font-size: 15px; }
+.env-lead p { margin: 0; color: var(--muted); font-size: 12px; }
+.env-nums { display: grid; gap: 8px; margin-top: 12px; }
 .env-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.env-row .n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.env-row .n { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .env-row .l { color: var(--muted); font-size: 12px; }
 h2 { font-size: 17px; margin: 28px 0 10px; letter-spacing: -0.01em; }
 h2 .hint { font-family: "Segoe UI", system-ui, sans-serif; font-weight: 450; color: var(--muted); font-size: 13px; margin-left: 8px; }

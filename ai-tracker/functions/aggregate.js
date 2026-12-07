@@ -5,11 +5,12 @@ import { getDatabase } from "firebase-admin/database";
 const DATABASE_URL = "https://ai-traffic-app-d5404-default-rtdb.firebaseio.com";
 const DATABASE_INSTANCE = "ai-traffic-app-d5404-default-rtdb";
 
+// firebase-functions creates its own named app before a database trigger runs,
+// so getApps() is not empty here. Look for the default app by name.
 function dbInstance() {
-  if (!getApps().length) {
-    initializeApp({ databaseURL: DATABASE_URL });
-  }
-  return getDatabase();
+  const app = getApps().find((a) => a.name === "[DEFAULT]")
+    ?? initializeApp({ databaseURL: DATABASE_URL });
+  return getDatabase(app);
 }
 
 const BOTS = ["chatgpt", "gemini", "claude"];

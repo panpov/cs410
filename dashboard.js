@@ -137,6 +137,11 @@ function presetWh(presetId, stage) {
 // Rough electricity per prompt, used only to show a prompt count for previews.
 const PREVIEW_WH_PER_PROMPT = 0.3;
 
+// Prompt counts are always shown as whole numbers, including averages.
+function fmtPrompts(n) {
+  return Math.round(Number(n) || 0).toLocaleString();
+}
+
 function applyScale() {
   const base = ensureShape(state.rawStats);
   const count = Math.max(1, Number(state.meta?.participantCount) || 1);
@@ -263,7 +268,7 @@ function renderEcosystemDiorama(stats) {
   const prof = getSaplingProfile(impact.wh);
 
   document.getElementById("ecoStatusBadge").textContent =
-    `${prof.stage} Ecosystem · ${fmtWh(impact.wh)} (${Math.round(impact.prompts).toLocaleString()} prompts)`;
+    `${prof.stage} Ecosystem · ${fmtWh(impact.wh)} (${fmtPrompts(impact.prompts)} prompts)`;
 
   const svg = d3.select("#ecoSvg");
   svg.selectAll("*").remove();
@@ -1059,8 +1064,7 @@ function fmtCompact(v) {
 
 function fmtUsage(v) {
   if (state.metric === "tokens") return fmtCompact(v);
-  const n = Number(v) || 0;
-  return n.toLocaleString(undefined, { maximumFractionDigits: n >= 100 ? 0 : 1 });
+  return fmtPrompts(v);
 }
 
 function usageUnit() {
@@ -1119,8 +1123,11 @@ function usageSeries(range = state.range) {
 // Round the axis top to 1, 2, 3, 4, 5, 6, 8 or 10 × 10^k so the midpoint is a clean number too.
 function niceTop(max) {
   if (!(max > 0)) return state.metric === "tokens" ? 1000 : 10;
+  if (state.metric === "prompts" && max <= 2) return 2;
   const pow = Math.pow(10, Math.floor(Math.log10(max)));
-  for (const step of [1, 2, 3, 4, 5, 6, 8, 10]) {
+  // Under 10 prompts, use even tops so the midpoint label is a whole number.
+  const steps = state.metric === "prompts" && pow === 1 ? [2, 4, 6, 8, 10] : [1, 2, 3, 4, 5, 6, 8, 10];
+  for (const step of steps) {
     if (step * pow >= max) return step * pow;
   }
   return 10 * pow;
@@ -1235,7 +1242,7 @@ function renderChart() {
       .attr("class", "u-ylab")
       .attr("x", m.left + plotW + 8).attr("y", y(v))
       .attr("dy", "0.35em")
-      .text(state.metric === "tokens" ? fmtCompact(v) : Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 }));
+      .text(state.metric === "tokens" ? fmtCompact(v) : fmtPrompts(v));
   }
   grid.append("line")
     .attr("class", "u-line")
@@ -1369,7 +1376,7 @@ function renderBots(stats, ai) {
       <div class="bot-name"><span class="dot" style="background:${COLORS[key]}"></span>${NAMES[key] || key}</div>
       <div class="bot-bytes">${fmtTokens(botTok)}</div>
       <div class="l" style="color:var(--muted);font-size:12px">
-        ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${Number(bucket.prompts || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} prompts · ${ofAi}% of AI tokens
+        ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${fmtPrompts(bucket.prompts)} prompts · ${ofAi}% of AI tokens
       </div>
       <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
         ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
@@ -1392,7 +1399,7 @@ function renderImpact(stats) {
   document.getElementById("leadCo2").textContent = fmtCo2(impact.co2g);
   document.getElementById("leadWater").textContent = fmtWater(impact.waterMl);
   document.getElementById("leadNote").textContent = impact.prompts
-    ? `${Number(impact.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })} detected prompts · ${scenario.label}`
+    ? `${fmtPrompts(impact.prompts)} detected prompts · ${scenario.label}`
     : "No prompts recorded yet.";
 }
 
@@ -1443,7 +1450,7 @@ function renderTable(stats) {
       <td class="num">${fmtTokens(tok(item.period.ai.chatgpt))}</td>
       <td class="num">${fmtTokens(tok(item.period.ai.gemini))}</td>
       <td class="num">${fmtTokens(tok(item.period.ai.claude))}</td>
-      <td class="num">${Number(ai.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })}</td>
+      <td class="num">${fmtPrompts(ai.prompts)}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes))}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes))}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptOutBytes))}</td>
@@ -1462,11 +1469,11 @@ function render(stats, forcePhysicsRebuild = false) {
 
   document.getElementById("share").textContent = tokTotal ? fmtTokens(tokTotal) : "–";
   document.getElementById("promptTotal").textContent = ai.prompts
-    ? Number(ai.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })
+    ? fmtPrompts(ai.prompts)
     : "0";
   document.getElementById("tokIn").textContent = fmtTokens(tokIn);
   document.getElementById("tokOut").textContent = fmtTokens(tokOut);
-  document.getElementById("prompts").textContent = Number(ai.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 });
+  document.getElementById("prompts").textContent = fmtPrompts(ai.prompts);
   document.getElementById("tokTotal").textContent = fmtTokens(tokTotal);
 
   renderMix(stats);

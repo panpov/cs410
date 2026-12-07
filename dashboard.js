@@ -60,7 +60,6 @@ const state = {
   hovering: false,
   studioScreen: "ecosystem", // "ecosystem" | "pulse" | "tokens"
   simPreset: "live",         // "live" | "thriving" | "healthy" | "stressed" | "withering" | "barren"
-  ecoFocus: "all",           // "all" | "forestry" | "car" | "phone"
 };
 
 // ----------------------------------------------------------------------------
@@ -296,8 +295,7 @@ function renderEcosystemDiorama(stats) {
     .attr("d", "M 0,256 Q 320,224 640,254 T 960,244 L 960,360 L 0,360 Z")
     .attr("fill", prof.hillFront);
 
-  const forestOp = state.ecoFocus === "all" || state.ecoFocus === "forestry" ? 1 : 0.25;
-  const forestG = svg.append("g").attr("opacity", forestOp);
+  const forestG = svg.append("g");
 
   const treeX = [55, 105, 155, 205, 255, 305, 625, 675, 725, 775, 825, 880];
   treeX.forEach((x, idx) => {
@@ -322,8 +320,7 @@ function renderEcosystemDiorama(stats) {
     }
   });
 
-  const carOp = state.ecoFocus === "all" || state.ecoFocus === "car" ? 1 : 0.25;
-  const roadG = svg.append("g").attr("opacity", carOp);
+  const roadG = svg.append("g");
   const roadStartX = 70;
   const roadEndX = 870;
   const roadMaxTravel = roadEndX - roadStartX - 38;
@@ -349,9 +346,8 @@ function renderEcosystemDiorama(stats) {
     });
   }
 
-  const waterOp = state.ecoFocus === "all" || state.ecoFocus === "phone" ? 1 : 0.25;
 
-  const phoneG = svg.append("g").attr("transform", "translate(42, 282)").attr("opacity", waterOp);
+  const phoneG = svg.append("g").attr("transform", "translate(42, 282)");
   const totalCharges = Math.max(0, eq.phoneCharges);
   const fullBatteries = Math.floor(totalCharges);
   const partialFraction = totalCharges - fullBatteries;
@@ -388,7 +384,7 @@ function renderEcosystemDiorama(stats) {
   const waterRemainingMl = Math.max(0, reservoirMaxMl - waterDrawnMl);
   const remainingRatio = waterRemainingMl / reservoirMaxMl;
 
-  const basinG = svg.append("g").attr("transform", "translate(690, 276)").attr("opacity", waterOp);
+  const basinG = svg.append("g").attr("transform", "translate(690, 276)");
 
   basinG.append("rect")
     .attr("x", 0).attr("y", 0).attr("width", 224).attr("height", 56).attr("rx", 10)
@@ -516,7 +512,7 @@ function renderEcosystemDiorama(stats) {
     <div class="studio-metric-card">
       <div class="k">Cooling Water Drawn</div>
       <div class="v">${fmtWater(waterDrawnMl)}</div>
-      <div class="s">${eq.cups.toFixed(2)} cups drawn · ${waterRemainingMl.toFixed(1)} mL left</div>
+      <div class="s">${eq.cups.toFixed(2)} cups drawn · ${waterRemainingMl.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mL left</div>
     </div>
   `;
   document.getElementById("ecoCaution").textContent = prof.caution;
@@ -1548,7 +1544,6 @@ wireSeg("rangeSeg", "range", "range", false);
 wireSeg("metricSeg", "metric", "metric", false);
 wireSeg("studioTabs", "screen", "studioScreen", true);
 wireSeg("simSeg", "sim", "simPreset", true);
-wireSeg("ecoFocusSeg", "focus", "ecoFocus", false);
 
 document.getElementById("dropBurstBtn").addEventListener("click", () => {
   if (!physicsEngine) return;

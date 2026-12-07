@@ -168,31 +168,6 @@
     <h2>By chatbot <span class="hint">click a card to isolate it in the charts</span></h2>
     <div class="bots" id="bots"></div>
 
-    <h2>Estimated token usage <span class="hint">~4 characters per token, from the message text</span></h2>
-    <section class="card" id="tokenCard">
-      <img class="art" src="images/icon-tokens.jpg" alt="">
-      <div class="bot-bytes" id="tokenHeadline">–</div>
-      <div class="sub" id="tokenSub" style="margin-top:4px"></div>
-      <div class="split" id="tokenSplit"></div>
-      <div class="mix-legend" id="tokenLegend"></div>
-      <div class="token-bots" id="tokenBots"></div>
-    </section>
-    <details class="note">
-      <summary>How these numbers are estimated</summary>
-      <p>
-        Participating extensions measure anonymous prompt counts and character lengths (~4 characters per token) across ChatGPT, Gemini, and Claude, and upload aggregate summaries without page URLs, prompt text, or personal identifiers.
-      </p>
-      <p>
-        Environmental impact multiplies prompt counts by published per-prompt factors. Almost all operational impact occurs during data-center inference, and varies substantially by prompt complexity and model configuration.
-      </p>
-      <p>
-        <strong>US-average grid carbon</strong> keeps the same energy and water but applies EPA grid carbon across platforms. <strong>Heavier prompt</strong> uses ~3&nbsp;Wh and higher water/carbon estimates closer to long-context or reasoning workloads.
-      </p>
-      <p>
-        These are order-of-magnitude estimates for text interactions and do not capture multimodal media (images, audio, video).
-      </p>
-    </details>
-
     <h2>Usage over time</h2>
     <section class="card chart-card usage">
       <div class="usage-top">

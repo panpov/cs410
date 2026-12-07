@@ -869,7 +869,7 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     </div>
     <div class="book-card">
       <h3>The Great Gatsby (~64k tok)</h3>
-      <div class="sub">${(totalTokens / 64000).toFixed(2)}× of F. Scott Fitzgerald's novel</div>
+      <div class="sub">${gatsbyPct.toFixed(1)}% of F. Scott Fitzgerald's novel</div>
       <div class="book-progress"><div style="width:${gatsbyPct}%"></div></div>
     </div>
     <div class="book-card">

@@ -3,6 +3,7 @@ import { initializeApp, getApps } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
 
 const DATABASE_URL = "https://ai-traffic-app-d5404-default-rtdb.firebaseio.com";
+const DATABASE_INSTANCE = "ai-traffic-app-d5404-default-rtdb";
 
 function dbInstance() {
   if (!getApps().length) {
@@ -145,11 +146,13 @@ export async function rebuildAggregateNow(db = dbInstance()) {
   return agg;
 }
 
+// The database instance is in us-central1. The trigger must use that region
+// and the instance name. The Admin SDK still uses DATABASE_URL.
 export const rebuildCampusAggregate = onValueWritten(
   {
     ref: "/submissions/{installId}",
-    instance: DATABASE_URL,
-    region: "us-east1",
+    instance: DATABASE_INSTANCE,
+    region: "us-central1",
   },
   async () => {
     await rebuildAggregateNow(dbInstance());

@@ -1348,6 +1348,7 @@ function renderBots(stats, ai) {
   }
 }
 
+// Fills the "Estimated environmental impact" card next to the totals.
 function renderImpact(stats) {
   const impact = impactFor(stats, state.scenario);
   const scenario = IMPACT_SCENARIOS[state.scenario];
@@ -1357,68 +1358,6 @@ function renderImpact(stats) {
   document.getElementById("leadNote").textContent = impact.prompts
     ? `${Number(impact.prompts).toLocaleString(undefined, { maximumFractionDigits: 1 })} detected prompts · ${scenario.label}`
     : "No prompts recorded yet.";
-
-  const seg = document.getElementById("scenarioSeg");
-  if (!seg.dataset.ready) {
-    for (const s of Object.values(IMPACT_SCENARIOS)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.dataset.scenario = s.id;
-      btn.textContent = s.label;
-      btn.addEventListener("click", () => {
-        state.scenario = s.id;
-        render(state.stats);
-      });
-      seg.appendChild(btn);
-    }
-    seg.dataset.ready = "1";
-  }
-  for (const btn of seg.querySelectorAll("button")) {
-    btn.setAttribute("aria-pressed", btn.dataset.scenario === state.scenario ? "true" : "false");
-  }
-
-  document.getElementById("scenarioBlurb").textContent = scenario.blurb;
-
-  const grid = document.getElementById("impactGrid");
-  grid.replaceChildren();
-  const cards = [
-    { title: "Electricity", value: fmtWh(impact.wh), sub: "Data-center compute and overhead", art: "images/icon-energy.jpg" },
-    { title: "Carbon dioxide", value: fmtCo2(impact.co2g), sub: "CO₂-equivalent, inference only", art: "images/icon-carbon.jpg" },
-    { title: "Water", value: fmtWater(impact.waterMl), sub: "Mostly evaporative cooling", art: "images/icon-water.jpg" },
-  ];
-  for (const c of cards) {
-    const el = document.createElement("section");
-    el.className = "card impact";
-    el.innerHTML = `<img class="art" src="${c.art}" alt="">
-      <div class="l" style="color:var(--muted);font-size:12px">${c.title}</div>
-      <div class="big">${c.value}</div><div class="mini">${c.sub}</div>`;
-    grid.appendChild(el);
-  }
-
-  const eq = equivalents(impact);
-  const eqEl = document.getElementById("eq");
-  const car = eq.carMeters;
-  const carLabel =
-    car >= 1000 ? (car / 1000).toFixed(1) + " km of average car travel" :
-    car >= 1 ? Math.round(car) + " m of average car travel" :
-    "less than a meter of average car travel";
-  eqEl.replaceChildren();
-  const pills = [
-    `${eq.phoneCharges.toFixed(1)} smartphone charges`,
-    `${eq.ledMinutes.toFixed(0)} min of a 10 W LED bulb`,
-    `${eq.tvSeconds.toFixed(0)} sec of a 100 W TV`,
-    `${eq.cups < 0.05 ? eq.cups.toFixed(3) : eq.cups.toFixed(2)} cups of water`,
-    carLabel,
-  ];
-  if (!impact.prompts) {
-    eqEl.innerHTML = `<span>Equivalents will appear once prompts are recorded.</span>`;
-  } else {
-    for (const p of pills) {
-      const span = document.createElement("span");
-      span.textContent = p;
-      eqEl.appendChild(span);
-    }
-  }
 }
 
 function renderMix(stats) {
@@ -1439,50 +1378,6 @@ function renderMix(stats) {
     const lab = document.createElement("span");
     lab.innerHTML = `<i class="swatch" style="background:${p.color}"></i>${p.name} ${total ? ((p.v / total) * 100).toFixed(1) : "0.0"}%`;
     legend.appendChild(lab);
-  }
-}
-
-function renderTokens(stats) {
-  const ai = sumAi(stats.ai);
-  const inn = bytesToTokens(ai.promptInBytes);
-  const out = bytesToTokens(ai.promptOutBytes);
-  const total = inn + out;
-  document.getElementById("tokenHeadline").textContent = total ? fmtTokens(total) : "–";
-  document.getElementById("tokenSub").textContent = total
-    ? `${fmtTokens(inn)} estimated in prompts · ${fmtTokens(out)} estimated in replies`
-    : "No token totals recorded yet.";
-
-  const split = document.getElementById("tokenSplit");
-  split.replaceChildren();
-  const inSeg = document.createElement("span");
-  inSeg.className = "split-in";
-  inSeg.style.width = total ? (inn / total) * 100 + "%" : "0";
-  const outSeg = document.createElement("span");
-  outSeg.className = "split-out";
-  outSeg.style.width = total ? (out / total) * 100 + "%" : "0";
-  split.append(inSeg, outSeg);
-
-  const legend = document.getElementById("tokenLegend");
-  legend.innerHTML = `
-    <span><i class="swatch" style="background:#1d3c6a"></i>Input (prompt text)</span>
-    <span><i class="swatch" style="background:#c8964b"></i>Output (reply text)</span>
-  `;
-
-  const rows = document.getElementById("tokenBots");
-  rows.replaceChildren();
-  const maxTok = Math.max(1, ...Object.values(stats.ai).map((b) => tokensOf(b).in + tokensOf(b).out));
-  for (const [key, bucket] of Object.entries(stats.ai)) {
-    const t = tokensOf(bucket);
-    const row = document.createElement("div");
-    row.className = "token-row";
-    const barIn = maxTok ? (t.in / maxTok) * 100 : 0;
-    const barOut = maxTok ? (t.out / maxTok) * 100 : 0;
-    row.innerHTML = `
-      <span>${NAMES[key]}</span>
-      <span class="bar"><i style="width:${barIn}%;background:#1d3c6a"></i><i style="width:${barOut}%;background:${COLORS[key]}"></i></span>
-      <span class="num">${fmtTokens(t.in + t.out)}</span>
-    `;
-    rows.appendChild(row);
   }
 }
 
@@ -1541,7 +1436,6 @@ function render(stats, forcePhysicsRebuild = false) {
   renderMix(stats);
   renderBots(stats, ai);
   renderImpact(stats);
-  renderTokens(stats);
   renderLegend();
   renderChart();
   renderTable(stats);

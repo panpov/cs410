@@ -54,20 +54,20 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
 
   test("dashboard and popup expose tokens, prompts, and sharing", async () => {
     await openExtensionPage("dashboard.html");
-    await textIsVisible("estimated tokens in prompts and replies");
-    await textIsVisible("Tokens in prompts");
-    await textIsVisible("Tokens in replies");
+    await textIsVisible("estimated tokens");
+    await textIsVisible("in prompts");
+    await textIsVisible("in replies");
     await button("Tokens", true);
     await button("Prompts", true);
-    await button("Electricity", true);
-    await button("Water", true);
-    await button("CO₂", true);
+    await button("Typical text prompt", true);
+    await button("US-average grid carbon", true);
+    await button("Heavier prompt", true);
     await button("Send my stats");
     await elementShown(By.css("#leadWh"));
     await elementShown(By.css("#leadWater"));
     await elementShown(By.css("#leadCo2"));
-    await clickButton("Prompts", true);
-    assert.equal(await buttonAttribute("Prompts", "aria-pressed"), "true");
+    await clickButton("Tokens", true);
+    assert.equal(await buttonAttribute("Tokens", "aria-pressed"), "true");
 
     await openExtensionPage("popup.html");
     await textIsVisible("estimated tokens in prompts and replies");
@@ -123,8 +123,8 @@ test.describe("Firefox", { timeout: 300_000 }, () => {
 
     const total = dashboardTotals(recorded);
     await openExtensionPage("dashboard.html");
-    assert.equal(await driver.findElement(By.css("#prompts")).getText(), String(total.prompts));
-    assert.equal(await driver.findElement(By.css("#tokTotal")).getText(), fmtTokens(total.tokens));
+    assert.equal(await driver.findElement(By.css("#promptTotal")).getText(), String(total.prompts));
+    assert.equal(await driver.findElement(By.css("#share")).getText(), fmtTokens(total.tokens));
   });
 
   test("the first share turns on a daily upload, and stop turns it off", async () => {

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Chatbot Consumption Tracker</title>
+  <link rel="icon" type="image/png" href="/icon/32.png">
   <link rel="stylesheet" href="./dashboard.css">
 </head>
 <body>
@@ -16,17 +17,10 @@
         <div class="sub" id="since"></div>
       </div>
       <div class="actions">
-        <button id="refresh">Refresh</button>
+        <a class="btn-link" href="https://panpov.github.io/cs410/" target="_blank" rel="noopener noreferrer">Campus dashboard &#8599;</a>
+        <button type="button" id="refresh">Refresh</button>
       </div>
     </header>
-
-    <section class="card banner">
-      <img src="images/hero-earth.jpg" alt="Stylized earth with leaves, water, and circuit traces">
-      <div class="banner-copy">
-        <strong>What this session is costing the planet</strong>
-        <p>This extension measures prompt totals and token usage. Environmental impact is estimated to demonstrate the footprint you leave behind by using AI chatbots.</p>
-      </div>
-    </section>
 
     <!-- MACRO-SCALE INTERACTIVE VISUALIZATION STUDIO -->
     <section class="card studio-card" id="interactiveStudio">
@@ -44,35 +38,34 @@
         </div>
       </div>
 
-      <!-- Developer / Demo Simulation Bar -->
-      <div class="sim-bar">
-        <span class="sim-label">🛠 Preview State:</span>
-        <div class="seg sim-seg" id="simSeg">
-          <button type="button" data-sim="live" aria-pressed="true">Live Data</button>
-          <button type="button" data-sim="thriving" aria-pressed="false">1. Thriving</button>
-          <button type="button" data-sim="healthy" aria-pressed="false">2. Healthy</button>
-          <button type="button" data-sim="stressed" aria-pressed="false">3. Stressed</button>
-          <button type="button" data-sim="withering" aria-pressed="false">4. Withering</button>
-          <button type="button" data-sim="barren" aria-pressed="false">5. Barren</button>
+      <!-- Preview State menu: the script moves it into the open screen's footer -->
+      <div class="sim-menu" id="simMenu">
+        <div class="sim-pop" id="simSeg" role="menu" aria-label="Preview state" hidden>
+          <div class="sim-pop-h">Preview state</div>
+          <button type="button" role="menuitemradio" data-sim="live" aria-pressed="true">Live Data</button>
+          <button type="button" role="menuitemradio" data-sim="thriving" aria-pressed="false">1. Thriving</button>
+          <button type="button" role="menuitemradio" data-sim="healthy" aria-pressed="false">2. Healthy</button>
+          <button type="button" role="menuitemradio" data-sim="stressed" aria-pressed="false">3. Stressed</button>
+          <button type="button" role="menuitemradio" data-sim="withering" aria-pressed="false">4. Withering</button>
+          <button type="button" role="menuitemradio" data-sim="barren" aria-pressed="false">5. Barren</button>
         </div>
+        <button type="button" class="sim-btn" id="simBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="simSeg">
+          <span class="sim-ic" aria-hidden="true">&#9874;</span>
+          Preview: <strong id="simCurrent">Live Data</strong>
+          <span class="sim-caret" aria-hidden="true">&#9662;</span>
+        </button>
       </div>
 
       <!-- SCREEN 1: Environmental Ecosystem Diorama -->
       <div class="studio-pane" id="pane-ecosystem">
         <div class="studio-BannerRow">
           <div class="studio-status" id="ecoStatusBadge">Thriving Ecosystem</div>
-          <div class="seg" id="ecoFocusSeg">
-            <button type="button" data-focus="all" aria-pressed="true">Full Diorama</button>
-            <button type="button" data-focus="forestry" aria-pressed="false">Forestry &amp; Sapling</button>
-            <button type="button" data-focus="car" aria-pressed="false">Car Miles</button>
-            <button type="button" data-focus="phone" aria-pressed="false">Phone &amp; Water</button>
-          </div>
         </div>
         <div class="diorama-stage" id="ecoStage">
           <svg id="ecoSvg" viewBox="0 0 960 360" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
         <div class="studio-metrics" id="ecoMetrics"></div>
-        <div class="studio-caution" id="ecoCaution"></div>
+        <div class="studio-foot"><div class="studio-caution" id="ecoCaution"></div></div>
       </div>
 
       <!-- SCREEN 2: Temporal Pulse (24-Hour Dial + Wave Stream) -->
@@ -94,7 +87,7 @@
           </div>
         </div>
         <div class="studio-metrics" id="pulseMetrics"></div>
-        <div class="studio-caution" id="pulseCaution"></div>
+        <div class="studio-foot"><div class="studio-caution" id="pulseCaution"></div></div>
       </div>
 
       <!-- SCREEN 3: AI Diet & Token Economy (Matter.js 2D Physics) -->
@@ -113,81 +106,63 @@
         </div>
         <div class="physics-grid">
           <div class="physics-canvas-wrap" id="physicsWrap">
-            <canvas id="tokenCanvas" width="580" height="350"></canvas>
+            <canvas id="tokenCanvas" width="580" height="460"></canvas>
             <div class="physics-hint" id="tokenPhysicsNote">Drag blocks with your mouse · Bucket holds up to 180 blocks</div>
           </div>
           <div class="physics-side" id="tokenLiteraryBox"></div>
         </div>
-        <div class="studio-caution" id="tokenCaution"></div>
+        <div class="studio-foot"><div class="studio-caution" id="tokenCaution"></div></div>
       </div>
     </section>
 
     <div class="hero">
-      <section class="card">
-        <div class="hero-stats">
+      <section class="card summary">
+        <div class="sum-top">
           <div>
-            <div class="share" id="share">–</div>
-            <div class="share-label">estimated tokens in prompts and replies</div>
+            <div class="sum-n" id="promptTotal">–</div>
+            <div class="sum-l">detected prompts</div>
           </div>
           <div>
-            <div class="share" id="promptTotal">–</div>
-            <div class="share-label">detected prompts</div>
+            <div class="sum-n" id="share">–</div>
+            <div class="sum-l">estimated tokens</div>
+          </div>
+          <div class="sum-side">
+            <div><div class="sum-sn" id="tokIn">–</div><div class="sum-l">in prompts</div></div>
+            <div><div class="sum-sn" id="tokOut">–</div><div class="sum-l">in replies</div></div>
           </div>
         </div>
-        <div class="mix" id="mix"></div>
-        <div class="mix-legend" id="mixLegend"></div>
-        <div class="kpis">
-          <div class="kpi"><div class="n" id="tokIn">–</div><div class="l">Tokens in prompts</div></div>
-          <div class="kpi"><div class="n" id="tokOut">–</div><div class="l">Tokens in replies</div></div>
-          <div class="kpi"><div class="n" id="prompts">–</div><div class="l">Detected prompts</div></div>
-          <div class="kpi"><div class="n" id="tokTotal">–</div><div class="l">Estimated tokens</div></div>
+        <div class="bot-table">
+          <div class="bot-head">
+            <span><strong>By chatbot</strong><span class="bot-hint">click a row to isolate it</span></span>
+            <span class="br-share-col">Share of tokens</span>
+            <span class="num">Prompts</span>
+            <span class="num">Tokens</span>
+          </div>
+          <div id="bots"></div>
         </div>
       </section>
       <section class="card env-lead">
-        <img class="env-art" src="images/hero-earth.jpg" alt="">
         <h2>Estimated environmental impact</h2>
-        <p>Measured from likely prompt API calls × published per-query factors.</p>
-        <div class="env-nums">
-          <div class="env-row"><span class="l">Electricity</span><span class="n" id="leadWh">–</span></div>
-          <div class="env-row"><span class="l">Carbon (CO₂e)</span><span class="n" id="leadCo2">–</span></div>
-          <div class="env-row"><span class="l">Water (cooling)</span><span class="n" id="leadWater">–</span></div>
-        </div>
-        <p class="mini" id="leadNote" style="color:var(--muted);font-size:12px;margin-top:14px"></p>
+        <p class="env-hint">choose a factor set</p>
+        <div class="seg env-seg" id="scenarioSeg" role="tablist" aria-label="Impact factor set"></div>
+        <p class="env-blurb" id="scenarioBlurb"></p>
+        <div class="env-nums" id="impactGrid"></div>
+        <div class="eq env-eq" id="eq"></div>
       </section>
     </div>
 
-    <h2>By chatbot <span class="hint">click a card to isolate it in the charts</span></h2>
-    <div class="bots" id="bots"></div>
-
-    <h2>Impact of detected prompts <span class="hint">choose a factor set</span></h2>
-    <div class="toolbar">
-      <div class="seg" id="scenarioSeg" role="tablist"></div>
-    </div>
-    <p class="sub" id="scenarioBlurb" style="margin:0 0 12px"></p>
-    <div class="impact-grid" id="impactGrid"></div>
-    <div class="eq" id="eq"></div>
-
-    <h2>Estimated token usage <span class="hint">~4 characters per token, from the message text</span></h2>
-    <section class="card" id="tokenCard">
-      <img class="art" src="images/icon-tokens.jpg" alt="">
-      <div class="bot-bytes" id="tokenHeadline">–</div>
-      <div class="sub" id="tokenSub" style="margin-top:4px"></div>
-      <div class="split" id="tokenSplit"></div>
-      <div class="mix-legend" id="tokenLegend"></div>
-      <div class="token-bots" id="tokenBots"></div>
-    </section>
     <details class="note">
       <summary>How these numbers are estimated</summary>
       <p>
-        Background scripts listen to your browser's network traffic for packets from ChatGPT, Gemini, and 
-        Claude chatbots. When a packet is found, the code isolates prompts and chatbot responses by checking 
-        the payload, request method, and URL. Token usage is calculated by dividing the number of characters 
+        Background scripts listen to your browser's network traffic for packets from ChatGPT, Gemini, and
+        Claude chatbots. When a packet is found, the code isolates prompts and chatbot responses by checking
+        the payload, request method, and URL. Token usage is calculated by dividing the number of characters
         in the message body by 4.
       </p>
       <p>
-        For calculating environmental impact, this dashboard multiplies the number of prompts by published 
-        per-prompt factors, making these very rough estimates as the type of request has significant influence 
-        on impact. Almost all environemntal impact is generated in the data center during model inference. 
+        For calculating environmental impact, this dashboard multiplies the number of prompts by published
+        per-prompt factors, making these very rough estimates as the type of request has significant influence
+        on impact. Almost all environmental impact is generated in the data center during model inference.
         The dashboard allows you to toggle between different prompt types to see how they affect impact.
       </p>
       <p>
@@ -197,30 +172,35 @@
         disclosure (45&nbsp;mL, 1.14&nbsp;g&nbsp;CO₂e).
       </p>
       <p>
-        These are order-of-magnitude estimates that are intended to only handle text-based requests and responses. 
+        These are order-of-magnitude estimates that are intended to only handle text-based requests and responses.
         They omit and/or can be inaccurate for a variety of responses including images, audio, and video.
       </p>
     </details>
 
     <h2>Usage over time</h2>
-    <section class="card chart-card">
-      <div class="toolbar">
-        <div class="seg" id="rangeSeg">
-          <button type="button" data-range="hours" aria-pressed="true">24 hours</button>
-          <button type="button" data-range="days7">7 days</button>
-          <button type="button" data-range="days30">30 days</button>
+    <section class="card chart-card usage">
+      <div class="usage-top">
+        <div class="seg usage-tabs" id="rangeSeg" aria-label="Time range">
+          <button type="button" data-range="day" aria-pressed="true" title="Today, by hour">Day</button>
+          <button type="button" data-range="week" aria-pressed="false" title="Last 7 days">Week</button>
+          <button type="button" data-range="month" aria-pressed="false" title="Last 30 days">Month</button>
         </div>
-        <div class="seg" id="metricSeg">
-          <button type="button" data-metric="tokens" aria-pressed="true">Tokens</button>
-          <button type="button" data-metric="prompts">Prompts</button>
-          <button type="button" data-metric="energy">Electricity</button>
-          <button type="button" data-metric="water">Water</button>
-          <button type="button" data-metric="co2">CO₂</button>
+        <div class="seg" id="metricSeg" aria-label="Measure">
+          <button type="button" data-metric="prompts" aria-pressed="true">Prompts</button>
+          <button type="button" data-metric="tokens" aria-pressed="false">Tokens</button>
         </div>
       </div>
-      <div class="legend" id="legend"></div>
-      <div class="chart" id="chart"></div>
-      <div class="empty" id="chartEmpty" hidden></div>
+      <div class="legend usage-chips" id="legend" aria-label="Chatbot"></div>
+      <div class="usage-head">
+        <div class="usage-kicker" id="usageKicker">Total</div>
+        <div class="usage-big"><span id="usageValue">–</span><span class="usage-unit" id="usageUnit">prompts</span></div>
+        <div class="usage-range" id="usageRange">Today</div>
+      </div>
+      <div class="usage-chart-wrap">
+        <div class="usage-chart" id="chart"></div>
+        <div class="empty chart-empty" id="chartEmpty" hidden></div>
+      </div>
+      <div class="usage-pill"><span id="pillLabel">Busiest hour</span><strong id="pillValue">–</strong></div>
     </section>
 
     <h2>Daily breakdown</h2>
@@ -241,6 +221,7 @@
         <tbody id="dayRows"></tbody>
       </table>
     </section>
+
     <section class="card share-box">
       <h2 style="margin-top:0">Share anonymous totals</h2>
       <p class="sub" style="margin-top:0">
@@ -259,6 +240,7 @@
         <pre class="preview" id="sharePreview">Waiting for stats…</pre>
       </details>
     </section>
+
     <p class="foot">
       Tokens are estimated from prompt and reply text (~4 characters each). Totals stay on this
       device unless you share.

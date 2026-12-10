@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Campus AI Footprint Showcase — Hamilton College</title>
-  <link rel="stylesheet" href="./dashboard.css?v=21">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./dashboard.css?v=30">
   <script type="importmap">
   {
     "imports": {
@@ -121,7 +122,7 @@
         </div>
         <div class="physics-grid">
           <div class="physics-canvas-wrap" id="physicsWrap">
-            <canvas id="tokenCanvas" width="580" height="350"></canvas>
+            <canvas id="tokenCanvas" width="580" height="460"></canvas>
             <div class="physics-hint" id="tokenPhysicsNote">Drag blocks with your mouse · Bucket holds up to 180 blocks</div>
           </div>
           <div class="physics-side" id="tokenLiteraryBox"></div>
@@ -157,17 +158,40 @@
         </div>
       </section>
       <section class="card env-lead">
-        <img class="env-art" src="images/hero-earth.jpg" alt="">
         <h2>Estimated environmental impact</h2>
-        <p>Measured from reported prompt counts × published per-query factors.</p>
-        <div class="env-nums">
-          <div class="env-row"><span class="l">Electricity</span><span class="n" id="leadWh">–</span></div>
-          <div class="env-row"><span class="l">Carbon (CO₂e)</span><span class="n" id="leadCo2">–</span></div>
-          <div class="env-row"><span class="l">Water (cooling)</span><span class="n" id="leadWater">–</span></div>
-        </div>
-        <p class="mini" id="leadNote" style="color:var(--muted);font-size:12px;margin-top:14px"></p>
+        <p class="env-hint">choose a factor set</p>
+        <div class="seg env-seg" id="scenarioSeg" role="tablist" aria-label="Impact factor set"></div>
+        <p class="env-blurb" id="scenarioBlurb"></p>
+        <div class="env-nums" id="impactGrid"></div>
+        <div class="eq env-eq" id="eq"></div>
       </section>
     </div>
+
+    <details class="note">
+      <summary>How these numbers are estimated</summary>
+      <p>
+        The browser extension's background scripts listen to network traffic for packets from ChatGPT, Gemini, and
+        Claude chatbots. When a packet is found, the code isolates prompts and chatbot responses by checking
+        the payload, request method, and URL. Token usage is calculated by dividing the number of characters
+        in the message body by 4.
+      </p>
+      <p>
+        For calculating environmental impact, this dashboard multiplies the number of prompts by published
+        per-prompt factors, making these very rough estimates as the type of request has significant influence
+        on impact. Almost all environmental impact is generated in the data center during model inference.
+        The dashboard allows you to toggle between different prompt types to see how they affect impact.
+      </p>
+      <p>
+        <strong>US-average grid carbon</strong> keeps the same energy and water but applies that grid
+        factor to every bot, including Gemini. <strong>Heavier prompt</strong> uses ~3&nbsp;Wh (older
+        public estimates / long context) and LCA-style water and carbon similar to Mistral’s 2025
+        disclosure (45&nbsp;mL, 1.14&nbsp;g&nbsp;CO₂e).
+      </p>
+      <p>
+        These are order-of-magnitude estimates that are intended to only handle text-based requests and responses.
+        They omit and/or can be inaccurate for a variety of responses including images, audio, and video.
+      </p>
+    </details>
 
     <h2>Usage over time</h2>
     <section class="card chart-card usage">
@@ -188,8 +212,10 @@
         <div class="usage-big"><span id="usageValue">–</span><span class="usage-unit" id="usageUnit">prompts</span></div>
         <div class="usage-range" id="usageRange">Today</div>
       </div>
-      <div class="usage-chart" id="chart"></div>
-      <div class="empty" id="chartEmpty" hidden></div>
+      <div class="usage-chart-wrap">
+        <div class="usage-chart" id="chart"></div>
+        <div class="empty chart-empty" id="chartEmpty" hidden></div>
+      </div>
       <div class="usage-pill"><span id="pillLabel">Busiest hour</span><strong id="pillValue">–</strong></div>
     </section>
 
@@ -217,6 +243,6 @@
     </p>
     <p class="foot">Approved by the Hamilton College IRB (F26-056).</p>
   </div>
-  <script type="module" src="./dashboard.js?v=21"></script>
+  <script type="module" src="./dashboard.js?v=30"></script></script>
 </body>
 </html>

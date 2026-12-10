@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cfe4fa"/>
+      <stop offset="100%" stop-color="#eaf4fc"/>
+    </linearGradient>
+    <clipPath id="badge">
+      <rect x="2" y="2" width="124" height="124" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#badge)">
+    <!-- Sky, soft hill, and warm buff ground from Campus Ecosystem -->
+    <rect x="2" y="2" width="124" height="124" fill="url(#sky)"/>
+    <path d="M 0,88 Q 38,76 74,84 T 130,82 L 130,130 L 0,130 Z" fill="#b7dfc5"/>
+    <path d="M 0,98 Q 64,90 130,98 L 130,130 L 0,130 Z" fill="#e9d8b8"/>
+
+    <!-- Campus Ecosystem sapling scaled cleanly inside the badge -->
+    <g transform="translate(64, 109) scale(0.55)">
+      <!-- Soil mound -->
+      <ellipse cx="0" cy="10" rx="64" ry="15" fill="#d8c3a5" stroke="#1d3c6a" stroke-width="2.2"/>
+
+      <!-- Trunk & branches -->
+      <path d="M -12,8 Q -9,-58 0,-118 Q 9,-58 12,8 Z" fill="#7c5836"/>
+      <path d="M -4,-68 Q -38,-92 -58,-84" stroke="#7c5836" stroke-width="8" stroke-linecap="round" fill="none"/>
+      <path d="M 4,-74 Q 38,-98 58,-88" stroke="#7c5836" stroke-width="8" stroke-linecap="round" fill="none"/>
+
+      <!-- 7-leaf canopy -->
+      <g fill="#40916c" stroke="#182840" stroke-width="1.6" stroke-opacity="0.28">
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(0,-128) rotate(0)"/>
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(-24,-111) rotate(-30)"/>
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(24,-111) rotate(30)"/>
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(-46,-91) rotate(-48)"/>
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(46,-94) rotate(48)"/>
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(-62,-81) rotate(-65)"/>
+        <path d="M 0,0 C -15,-14 -15,-36 0,-48 C 15,-36 15,-14 0,0 Z" transform="translate(62,-84) rotate(65)"/>
+      </g>
+
+      <!-- Happy sapling face -->
+      <g transform="translate(0, -42)">
+        <circle cx="-6.5" cy="0" r="2.8" fill="#182840"/>
+        <circle cx="6.5" cy="0" r="2.8" fill="#182840"/>
+        <path d="M -6,6 Q 0,13 6,6" stroke="#182840" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- Subtle crisp outline so the icon stays defined on light and dark toolbars -->
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="none" stroke="#1d3c6a" stroke-opacity="0.22" stroke-width="3"/>
+</svg>

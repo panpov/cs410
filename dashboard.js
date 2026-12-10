@@ -6,7 +6,6 @@ import {
   NAMES,
   COLORS,
   IMPACT_SCENARIOS,
-  fmtBytes,
   fmtWh,
   fmtCo2,
   fmtWater,
@@ -629,10 +628,12 @@ function renderTemporalPulse(stats) {
 
   const dialG = dialSvg.append("g").attr("transform", "translate(180, 160)");
   const innerR = 48;
-  const outerR = 124;
+  const outerR = 122;
+  const ringR = 152;
+  const labelR = (outerR + ringR) / 2;
 
   dialG.append("circle")
-    .attr("r", outerR + 14)
+    .attr("r", ringR)
     .attr("fill", "#fbf7f0")
     .attr("stroke", "#dfd5c5")
     .attr("stroke-width", 2);
@@ -676,8 +677,8 @@ function renderTemporalPulse(stats) {
   ].forEach((mk) => {
     const a = angle(mk.h) - Math.PI / 2;
     dialG.append("text")
-      .attr("x", Math.cos(a) * (outerR + 8))
-      .attr("y", Math.sin(a) * (outerR + 8))
+      .attr("x", Math.cos(a) * labelR)
+      .attr("y", Math.sin(a) * labelR)
       .attr("text-anchor", "middle")
       .attr("dy", "0.35em")
       .attr("font-size", "11px")
@@ -932,7 +933,7 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     engine,
     options: {
       width: 580,
-      height: 350,
+      height: 460,
       wireframes: false,
       background: "#e6f0fa",
     },
@@ -944,16 +945,25 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     isStatic: true,
     render: { fillStyle: wallColor },
   };
-  const floor = Matter.Bodies.rectangle(290, 326, 500, 16, wallOpts);
-  const leftWall = Matter.Bodies.rectangle(48, 206, 16, 256, wallOpts);
-  const rightWall = Matter.Bodies.rectangle(532, 206, 16, 256, wallOpts);
+  const floor = Matter.Bodies.rectangle(290, 436, 500, 16, wallOpts);
+  const leftWall = Matter.Bodies.rectangle(48, 261, 16, 366, wallOpts);
+  const rightWall = Matter.Bodies.rectangle(532, 261, 16, 366, wallOpts);
+  // Invisible upper guide walls flush with the bucket sides keep every falling
+  // or bouncing token inside the bucket channel (x = 56..524).
+  const guideOpts = { isStatic: true, render: { visible: false } };
+  const leftGuide = Matter.Bodies.rectangle(48, -600, 16, 1356, guideOpts);
+  const rightGuide = Matter.Bodies.rectangle(532, -600, 16, 1356, guideOpts);
 
-  Matter.Composite.add(engine.world, [floor, leftWall, rightWall]);
+  Matter.Composite.add(engine.world, [floor, leftWall, rightWall, leftGuide, rightGuide]);
 
   const botQueue = allocatePhysicsBodies(tokenByBot, totalTokens, tokensPerBlock, maxBodies);
+  const cols = 10;
   const bodies = botQueue.map((bot, i) => {
-    const x = 90 + ((i * 37) % 400);
-    const y = -20 - Math.floor(i / 14) * 26;
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const stagger = (row % 2) * 10 - 5;
+    const x = 110 + col * 40 + stagger;
+    const y = -16 - row * 32;
     return createBotPhysicsBody(x, y, bot);
   });
 
@@ -975,6 +985,21 @@ function renderTokenPhysics(stats, forceRebuild = false) {
   Matter.Runner.run(runner, engine);
 }
 
+function syncStudioHeight() {
+  const studio = document.getElementById("interactiveStudio");
+  const eco = document.getElementById("pane-ecosystem");
+  if (!studio || !eco) return;
+  if (window.innerWidth <= 840) {
+    studio.style.removeProperty("--studio-pane-h");
+    return;
+  }
+  if (!eco.hidden) {
+    studio.style.removeProperty("--studio-pane-h");
+    const h = Math.round(eco.getBoundingClientRect().height);
+    if (h > 0) studio.style.setProperty("--studio-pane-h", `${h}px`);
+  }
+}
+
 function renderStudio(stats, forcePhysicsRebuild = false) {
   const panes = {
     ecosystem: document.getElementById("pane-ecosystem"),
@@ -991,9 +1016,14 @@ function renderStudio(stats, forcePhysicsRebuild = false) {
     lastPhysicsTokenKey = null;
   }
 
-  if (state.studioScreen === "ecosystem") renderEcosystemDiorama(stats);
-  else if (state.studioScreen === "pulse") renderTemporalPulse(stats);
-  else if (state.studioScreen === "tokens") renderTokenPhysics(stats, forcePhysicsRebuild);
+  if (state.studioScreen === "ecosystem") {
+    renderEcosystemDiorama(stats);
+    syncStudioHeight();
+  } else if (state.studioScreen === "pulse") {
+    renderTemporalPulse(stats);
+  } else if (state.studioScreen === "tokens") {
+    renderTokenPhysics(stats, forcePhysicsRebuild);
+  }
 }
 
 // Preview State menu: one menu shared by all three screens. It sits in the open
@@ -1259,7 +1289,7 @@ function renderChart() {
   renderUsagePill(series, total);
 
   const width = Math.max(280, el.clientWidth || 640);
-  const height = 190;
+  const height = 217;
   const m = { top: 10, right: 46, bottom: 24, left: 1 };
   const plotW = width - m.left - m.right;
   const plotH = height - m.top - m.bottom;
@@ -1418,7 +1448,9 @@ function renderBots(stats, ai) {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "bot-row";
-    row.setAttribute("aria-pressed", state.isolate === r.key ? "true" : "false");
+    const isolated = state.isolate === r.key;
+    row.setAttribute("aria-pressed", isolated ? "true" : "false");
+    row.title = isolated ? `Click to show all chatbots` : `Click to isolate ${NAMES[r.key]}`;
     row.innerHTML = `
       <span class="br-name">
         <i class="dot" style="background:${COLORS[r.key]}"></i>
@@ -1440,16 +1472,103 @@ function renderBots(stats, ai) {
   }
 }
 
-// Fills the "Estimated environmental impact" card next to the totals.
+// Fills the "Estimated environmental impact" section with scenario selector, cards, and equivalents.
 function renderImpact(stats) {
   const impact = impactFor(stats, state.scenario);
   const scenario = IMPACT_SCENARIOS[state.scenario];
-  document.getElementById("leadWh").textContent = fmtWh(impact.wh);
-  document.getElementById("leadCo2").textContent = fmtCo2(impact.co2g);
-  document.getElementById("leadWater").textContent = fmtWater(impact.waterMl);
-  document.getElementById("leadNote").textContent = impact.prompts
-    ? `${fmtPrompts(impact.prompts)} detected prompts · ${scenario.label}`
-    : "No prompts recorded yet.";
+
+  const seg = document.getElementById("scenarioSeg");
+  if (!seg.dataset.ready) {
+    for (const s of Object.values(IMPACT_SCENARIOS)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.scenario = s.id;
+      btn.textContent = s.label;
+      btn.addEventListener("click", () => {
+        state.scenario = s.id;
+        render(state.stats);
+      });
+      seg.appendChild(btn);
+    }
+    seg.dataset.ready = "1";
+  }
+  for (const btn of seg.querySelectorAll("button")) {
+    btn.setAttribute("aria-pressed", btn.dataset.scenario === state.scenario ? "true" : "false");
+  }
+
+  document.getElementById("scenarioBlurb").textContent = scenario.blurb;
+
+  const grid = document.getElementById("impactGrid");
+  grid.replaceChildren();
+  const icons = {
+    energy: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M13.3 2.5L5.8 13.1h5.4l-1.1 8.4 8.1-11.2h-5.4l.5-7.8Z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>`,
+    carbon: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M7.5 18.5h9.2a4.3 4.3 0 0 0 .6-8.55A5.5 5.5 0 0 0 6.8 8.3a3.9 3.9 0 0 0 .7 10.2Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="9.8" cy="14.2" r="1.15" fill="currentColor"/>
+      <circle cx="14.2" cy="13.2" r="1.45" fill="currentColor" fill-opacity="0.7"/>
+      <circle cx="12.5" cy="16" r="0.95" fill="currentColor" fill-opacity="0.55"/>
+    </svg>`,
+    water: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2.8C12 2.8 5.8 10 5.8 14.4a6.2 6.2 0 1 0 12.4 0C18.2 10 12 2.8 12 2.8Z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M9.4 14.7a2.8 2.8 0 0 0 2.6 2.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>`,
+  };
+  const cards = [
+    { key: "energy", title: "Electricity", value: fmtWh(impact.wh), sub: "Data-center compute & overhead" },
+    { key: "carbon", title: "Carbon dioxide", value: fmtCo2(impact.co2g), sub: "CO₂-equivalent, inference only" },
+    { key: "water", title: "Water", value: fmtWater(impact.waterMl), sub: "Mostly evaporative cooling" },
+  ];
+  for (const c of cards) {
+    const el = document.createElement("div");
+    el.className = "env-row";
+    el.innerHTML = `<span class="env-icon env-icon--${c.key}">${icons[c.key]}</span>
+      <div class="env-meta"><span class="l">${c.title}</span><span class="env-sub">${c.sub}</span></div>
+      <span class="n">${c.value}</span>`;
+    grid.appendChild(el);
+  }
+
+  const eq = equivalents(impact);
+  const eqEl = document.getElementById("eq");
+  eqEl.replaceChildren();
+
+  const fmtDurationMin = (mins) =>
+    mins >= 120 ? `${(mins / 60).toFixed(1)} hrs` :
+    mins >= 1 ? `${Math.round(mins)} min` :
+    mins >= 0.1 ? `${mins.toFixed(1)} min` :
+    "< 0.1 min";
+
+  const fmtDurationSec = (secs) =>
+    secs >= 7200 ? `${(secs / 3600).toFixed(1)} hrs` :
+    secs >= 120 ? `${(secs / 60).toFixed(1)} min` :
+    secs >= 1 ? `${Math.round(secs)} sec` :
+    secs >= 0.1 ? `${secs.toFixed(1)} sec` :
+    "< 0.1 sec";
+
+  // 55 g CO2e / hr (Carbon Trust HD video streaming benchmark)
+  const streamMins = (impact.co2g / 55) * 60;
+  // EPA WaterSense 7.6 L/min (2.0 gpm) showerhead (~126 mL / sec)
+  const showerSecs = impact.waterMl / 126;
+
+  const pills = [
+    `${fmtDurationMin(eq.ledMinutes)} of a 10 W LED bulb`,
+    `${fmtDurationSec(eq.tvSeconds)} of a 100 W TV`,
+    `${fmtDurationMin(streamMins)} of HD streaming`,
+    `${fmtDurationSec(showerSecs)} of a 7.6 L/min shower`,
+  ];
+  if (!impact.prompts) {
+    const empty = document.createElement("span");
+    empty.className = "eq-empty";
+    empty.textContent = "Equivalents will appear once prompts are detected.";
+    eqEl.appendChild(empty);
+  } else {
+    for (const p of pills) {
+      const span = document.createElement("span");
+      span.textContent = p;
+      eqEl.appendChild(span);
+    }
+  }
 }
 
 function renderTable(stats) {
@@ -1568,6 +1687,10 @@ new ResizeObserver((entries) => {
   renderChart();
 }).observe(document.getElementById("chart"));
 
+new ResizeObserver(() => {
+  syncStudioHeight();
+}).observe(document.getElementById("interactiveStudio"));
+
 wireSeg("scaleSeg", "scale", "scale", true);
 wireSeg("rangeSeg", "range", "range", false);
 wireSeg("metricSeg", "metric", "metric", false);
@@ -1581,7 +1704,7 @@ document.getElementById("dropBurstBtn").addEventListener("click", () => {
   const burst = [];
   for (let i = 0; i < 8; i++) {
     const bot = bots[i % bots.length];
-    burst.push(createBotPhysicsBody(140 + Math.random() * 300, -15 - i * 25, bot));
+    burst.push(createBotPhysicsBody(120 + Math.random() * 340, -16 - i * 32, bot));
   }
   Matter.Composite.add(physicsEngine.world, burst);
 });

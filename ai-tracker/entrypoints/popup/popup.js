@@ -385,26 +385,26 @@ function renderMicroPulse(svg, stats) {
   document.getElementById("stageBadge").textContent = testLabel + persona;
   document.getElementById("microStage").style.background = isBurnout ? "#231934" : "#e6f0fa";
 
-  const g = svg.append("g").attr("transform", "translate(153, 88)");
-  const innerR = 26;
-  const outerR = 68;
+  const g = svg.append("g").attr("transform", "translate(153, 89)");
+  const innerR = 31;
+  const outerR = 79;
 
   const angleScale = d3.scaleLinear().domain([0, 24]).range([0, 2 * Math.PI]);
-  const radiusScale = d3.scaleLinear().domain([0, maxVal]).range([innerR + 6, outerR]);
+  const radiusScale = d3.scaleLinear().domain([0, maxVal]).range([innerR + 7, outerR]);
 
   g.append("circle")
     .attr("r", innerR)
     .attr("fill", "#f5e6cc")
     .attr("stroke", "#1d3c6a")
-    .attr("stroke-width", 1.2);
+    .attr("stroke-width", 1.4);
 
   const arcGen = d3.arc()
-    .innerRadius(innerR + 2)
+    .innerRadius(innerR + 2.5)
     .outerRadius((d) => radiusScale(d.value))
     .startAngle((d) => angleScale(d.hour))
     .endAngle((d) => angleScale(d.hour + 1) - 0.04)
     .padAngle(0.01)
-    .cornerRadius(2);
+    .cornerRadius(2.4);
 
   g.selectAll(".pulse-arc")
     .data(values)
@@ -421,7 +421,7 @@ function renderMicroPulse(svg, stats) {
   g.append("text")
     .attr("text-anchor", "middle")
     .attr("dy", "0.35em")
-    .attr("font-size", "10px")
+    .attr("font-size", "12px")
     .attr("font-weight", "700")
     .attr("fill", "#182840")
     .text(totalAct ? peakSlot.label : "Quiet");

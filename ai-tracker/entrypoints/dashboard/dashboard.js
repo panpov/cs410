@@ -6,7 +6,6 @@ import {
   NAMES,
   COLORS,
   IMPACT_SCENARIOS,
-  fmtBytes,
   fmtWh,
   fmtCo2,
   fmtWater,
@@ -20,7 +19,6 @@ import {
   bytesToTokens,
   tokensOf,
   ensureShape,
-  trafficBytes,
 } from '@/utils/stats-lib.js';
 import {
   submissionBody,
@@ -39,10 +37,6 @@ function runAnime(targets, props) {
     if (typeof animePkg.animate === "function") {
       return animePkg.animate(targets, props);
     }
-    const fn = animePkg.default || animePkg;
-    if (typeof fn === "function") {
-      return fn({ targets, ...props });
-    }
   } catch {}
   return null;
 }
@@ -59,58 +53,70 @@ function parseHourFromKey(key, fallbackLabel) {
 const state = {
   stats: null,
   scenario: "typical",
-  range: "hours",
-  metric: "tokens",
+  range: "day",      // "day" | "week" | "month"
+  metric: "prompts", // "prompts" | "tokens"
   hidden: { chatgpt: false, gemini: false, claude: false, other: true },
   isolate: null,
   hovering: false,
   studioScreen: "ecosystem", // "ecosystem" | "pulse" | "tokens"
   simPreset: "live",         // "live" | "thriving" | "healthy" | "stressed" | "withering" | "barren"
-  ecoFocus: "all",           // "all" | "forestry" | "car" | "phone"
 };
 
+// Personal-scale limits for the Campus Ecosystem diorama: 72 Wh (six 12 Wh phone batteries).
+function ecoLimits() {
+  const fullWh = 72;
+  return {
+    fullWh,
+    waterReservoirMl: 72,
+    chargesPerPhone: 1,
+    carFullRoadCo2g: 20,
+    saplingStageWh: {
+      thriving: 0.2 * fullWh,
+      healthy: 0.4 * fullWh,
+      stressed: 0.6 * fullWh,
+      withering: 0.8 * fullWh,
+    },
+  };
+}
+
+// Preview states. `health` is the share of the 72 Wh limit not yet used.
+// The tree stage, car, phones and water basin all show the same share,
+// and everything follows ecoLimits(), so previews work at any ECO_SCALE and in both views.
 const SIM_PRESETS = {
   thriving: {
     label: "1. Thriving",
-    wh: 0.8,
-    waterMl: 0.9,
-    co2g: 0.31,
-    prompts: 3,
+    health: 1.0,
     tokens: { chatgpt: 0, gemini: 0, claude: 0 },
   },
   healthy: {
     label: "2. Healthy",
-    wh: 2.4,
-    waterMl: 2.6,
-    co2g: 0.95,
-    prompts: 8,
+    health: 0.8,
     tokens: { chatgpt: 48000, gemini: 92000, claude: 48000 },
   },
   stressed: {
     label: "3. Stressed",
-    wh: 12.0,
-    waterMl: 36.0,
-    co2g: 4.70,
-    prompts: 35,
+    health: 0.6,
     tokens: { chatgpt: 98000, gemini: 98000, claude: 180000 },
   },
   withering: {
     label: "4. Withering",
-    wh: 28.0,
-    waterMl: 82.0,
-    co2g: 10.90,
-    prompts: 80,
+    health: 0.4,
     tokens: { chatgpt: 350000, gemini: 200000, claude: 200000 },
   },
   barren: {
     label: "5. Barren",
-    wh: 175.0,
-    waterMl: 150.0,
-    co2g: 67.55,
-    prompts: 500,
+    health: 0.2,
     tokens: { chatgpt: 400000, gemini: 700000, claude: 400000 },
   },
 };
+
+// Rough electricity per prompt, used only to show a prompt count for previews.
+const PREVIEW_WH_PER_PROMPT = 0.3;
+
+// Prompt counts are always shown as whole numbers.
+function fmtPrompts(n) {
+  return Math.round(Number(n) || 0).toLocaleString();
+}
 
 function getStudioImpact(stats) {
   const real = impactFor(stats, state.scenario);
@@ -118,11 +124,16 @@ function getStudioImpact(stats) {
     return { ...real, isSim: false, preset: null };
   }
   const p = SIM_PRESETS[state.simPreset];
+  const limits = ecoLimits();
+  // Every part uses the same share of its limit, so the tree, car, phones and basin agree.
+  // Rounded so 1 - 0.8 is exactly 0.2, not 0.19999…, and lands on the right stage.
+  const used = Math.round((1 - p.health) * 1000) / 1000;
+  const wh = used * limits.fullWh;
   return {
-    wh: p.wh,
-    waterMl: p.waterMl,
-    co2g: p.co2g,
-    prompts: p.prompts,
+    wh,
+    waterMl: used * limits.waterReservoirMl,
+    co2g: used * limits.carFullRoadCo2g,
+    prompts: Math.round(wh / PREVIEW_WH_PER_PROMPT),
     byBot: real.byBot,
     isSim: true,
     preset: p,
@@ -134,7 +145,8 @@ function getStudioImpact(stats) {
 // ============================================================================
 
 function getSaplingProfile(wh) {
-  if (wh <= 1.5) {
+  const stage = ecoLimits().saplingStageWh;
+  if (wh < stage.thriving) {
     return {
       stage: "Thriving",
       skyTop: "#cfe4fa",
@@ -148,10 +160,10 @@ function getSaplingProfile(wh) {
       fallen: 0,
       stumps: 0,
       mood: "happy",
-      caution: "Campus forest is thriving! Your AI queries are well within a sustainable daily footprint.",
+      caution: "Campus forest is thriving! Prompt compute is within a sustainable baseline for this view.",
     };
   }
-  if (wh <= 3.0) {
+  if (wh < stage.healthy) {
     return {
       stage: "Healthy",
       skyTop: "#d5e5f6",
@@ -168,7 +180,7 @@ function getSaplingProfile(wh) {
       caution: "Healthy balance. Combining follow-up questions into single prompts saves compute and cooling water.",
     };
   }
-  if (wh <= 15.0) {
+  if (wh < stage.stressed) {
     return {
       stage: "Stressed",
       skyTop: "#d7dee6",
@@ -182,10 +194,10 @@ function getSaplingProfile(wh) {
       fallen: 4,
       stumps: 5,
       mood: "worried",
-      caution: "Noticeable resource strain: leaves are yellowing and campus forestry offset demand is climbing.",
+      caution: "Noticeable resource strain: leaves are yellowing and forestry offset demand is climbing.",
     };
   }
-  if (wh <= 35.0) {
+  if (wh < stage.withering) {
     return {
       stage: "Withering",
       skyTop: "#c5ccd3",
@@ -215,7 +227,7 @@ function getSaplingProfile(wh) {
     fallen: 10,
     stumps: 12,
     mood: "crying",
-    caution: "Overuse warning: heavy AI footprint has stripped the sapling bare and depleted the cooling reservoir.",
+    caution: "Heavy footprint warning: high cumulative inference energy has stripped the sapling bare.",
   };
 }
 
@@ -225,7 +237,7 @@ function renderEcosystemDiorama(stats) {
   const prof = getSaplingProfile(impact.wh);
 
   document.getElementById("ecoStatusBadge").textContent =
-    `${prof.stage} Ecosystem · ${fmtWh(impact.wh)} (${impact.prompts} prompts)`;
+    `${prof.stage} Ecosystem · ${fmtWh(impact.wh)} (${fmtPrompts(impact.prompts)} prompts)`;
 
   const svg = d3.select("#ecoSvg");
   svg.selectAll("*").remove();
@@ -236,10 +248,8 @@ function renderEcosystemDiorama(stats) {
   skyGrad.append("stop").attr("offset", "0%").attr("stop-color", prof.skyTop);
   skyGrad.append("stop").attr("offset", "100%").attr("stop-color", prof.skyBot);
 
-  // Sky Background
   svg.append("rect").attr("width", 960).attr("height", 360).attr("fill", "url(#skyGrad)");
 
-  // Sun / Overcast disc
   svg.append("circle")
     .attr("cx", 110)
     .attr("cy", 62)
@@ -247,23 +257,18 @@ function renderEcosystemDiorama(stats) {
     .attr("fill", prof.stage === "Barren" ? "#d8dce0" : "#f5e6cc")
     .attr("opacity", 0.9);
 
-  // Back Forestry Hill shaped high enough so every tree base sits solidly inside it
   svg.append("path")
     .attr("d", "M 0,198 Q 180,178 380,202 Q 660,218 960,188 L 960,360 L 0,360 Z")
     .attr("fill", prof.hillBack);
 
-  // Foreground Buff Terrarium Hill
   svg.append("path")
     .attr("d", "M 0,256 Q 320,224 640,254 T 960,244 L 960,360 L 0,360 Z")
     .attr("fill", prof.hillFront);
 
-  // ---- 1. Campus Forestry Grove (12 trees rooted firmly on the hill) ------
-  const forestOp = state.ecoFocus === "all" || state.ecoFocus === "forestry" ? 1 : 0.25;
-  const forestG = svg.append("g").attr("opacity", forestOp);
+  const forestG = svg.append("g");
 
   const treeX = [55, 105, 155, 205, 255, 305, 625, 675, 725, 775, 825, 880];
   treeX.forEach((x, idx) => {
-    // Seated ~18px lower so trunks & stumps embed cleanly into the green hill
     const y = idx < 6
       ? 224 - Math.sin((x / 960) * Math.PI) * 10
       : 230 - Math.cos(((960 - x) / 400) * Math.PI * 0.5) * 10;
@@ -285,9 +290,7 @@ function renderEcosystemDiorama(stats) {
     }
   });
 
-  // ---- 2. EV Car Miles Track across the Midground --------------------------
-  const carOp = state.ecoFocus === "all" || state.ecoFocus === "car" ? 1 : 0.25;
-  const roadG = svg.append("g").attr("opacity", carOp);
+  const roadG = svg.append("g");
   const roadStartX = 70;
   const roadEndX = 870;
   const roadMaxTravel = roadEndX - roadStartX - 38;
@@ -302,7 +305,7 @@ function renderEcosystemDiorama(stats) {
   carGroup.append("circle").attr("cx", 9).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
   carGroup.append("circle").attr("cx", 29).attr("cy", 16).attr("r", 4).attr("fill", "#182840");
 
-  const travelRatio = Math.min(1, Math.max(0, impact.co2g / 65));
+  const travelRatio = Math.min(1, Math.max(0, impact.co2g / ecoLimits().carFullRoadCo2g));
   const travelDist = Math.round(travelRatio * roadMaxTravel);
   if (travelDist > 0 && carGroup.node()) {
     runAnime(carGroup.node(), {
@@ -313,14 +316,13 @@ function renderEcosystemDiorama(stats) {
     });
   }
 
-  // ---- 3. Segmented Smartphone Batteries & Cooling Reservoir ----------------
-  const waterOp = state.ecoFocus === "all" || state.ecoFocus === "phone" ? 1 : 0.25;
 
-  // Smartphone Batteries (no redundant text beneath them)
-  const phoneG = svg.append("g").attr("transform", "translate(42, 282)").attr("opacity", waterOp);
+  const phoneG = svg.append("g").attr("transform", "translate(42, 282)");
   const totalCharges = Math.max(0, eq.phoneCharges);
-  const fullBatteries = Math.floor(totalCharges);
-  const partialFraction = totalCharges - fullBatteries;
+  const chargesPerPhone = ecoLimits().chargesPerPhone;
+  const phoneIcons = totalCharges / chargesPerPhone; // how many of the 6 icons are filled
+  const fullBatteries = Math.floor(phoneIcons);
+  const partialFraction = phoneIcons - fullBatteries;
   const partialBars = partialFraction > 0 ? Math.max(1, Math.min(4, Math.ceil(partialFraction * 4))) : 0;
 
   for (let i = 0; i < 6; i++) {
@@ -349,13 +351,12 @@ function renderEcosystemDiorama(stats) {
     }
   }
 
-  // Cooling Basin (shows water REMAINING in a 150 mL reservoir)
-  const reservoirMaxMl = 150;
+  const reservoirMaxMl = ecoLimits().waterReservoirMl;
   const waterDrawnMl = Math.max(0, impact.waterMl);
   const waterRemainingMl = Math.max(0, reservoirMaxMl - waterDrawnMl);
   const remainingRatio = waterRemainingMl / reservoirMaxMl;
 
-  const basinG = svg.append("g").attr("transform", "translate(690, 276)").attr("opacity", waterOp);
+  const basinG = svg.append("g").attr("transform", "translate(690, 276)");
 
   basinG.append("rect")
     .attr("x", 0).attr("y", 0).attr("width", 224).attr("height", 56).attr("rx", 10)
@@ -377,9 +378,8 @@ function renderEcosystemDiorama(stats) {
   basinG.append("text")
     .attr("x", 112).attr("y", 32).attr("text-anchor", "middle")
     .attr("font-size", "11px").attr("font-weight", "700").attr("fill", "#182840")
-    .text(`Water Remaining: ${waterRemainingMl.toFixed(1)} / ${reservoirMaxMl} mL`);
+    .text(`Water Remaining: ${waterRemainingMl.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / ${reservoirMaxMl.toLocaleString()} mL`);
 
-  // ---- 4. Centerpiece Digital Pet Sapling Mascot ---------------------------
   const saplingG = svg.append("g")
     .attr("id", "macroSapling")
     .attr("transform", "translate(480, 295)");
@@ -469,7 +469,7 @@ function renderEcosystemDiorama(stats) {
     <div class="studio-metric-card">
       <div class="k">Smartphone Charges</div>
       <div class="v">${totalCharges.toFixed(2)}</div>
-      <div class="s">Based on 12 Wh battery (${partialBars * 25}% on active cell)</div>
+      <div class="s">Based on 12 Wh battery${chargesPerPhone > 1 ? ` · each icon = ${chargesPerPhone.toLocaleString()} charges` : ` (${partialBars * 25}% on active cell)`}</div>
     </div>
     <div class="studio-metric-card">
       <div class="k">Car Travel Equivalent</div>
@@ -484,7 +484,7 @@ function renderEcosystemDiorama(stats) {
     <div class="studio-metric-card">
       <div class="k">Cooling Water Drawn</div>
       <div class="v">${fmtWater(waterDrawnMl)}</div>
-      <div class="s">${eq.cups.toFixed(2)} cups drawn · ${waterRemainingMl.toFixed(1)} mL left</div>
+      <div class="s">${eq.cups.toFixed(2)} cups drawn · ${waterRemainingMl.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mL left</div>
     </div>
   `;
   document.getElementById("ecoCaution").textContent = prof.caution;
@@ -593,16 +593,17 @@ function renderTemporalPulse(stats) {
 
   document.getElementById("pulsePersonaBadge").textContent = `Persona: ${persona}`;
 
-  // ---- Left SVG: 24-Hour Circular Dial starting at 00:00 ------------------
   const dialSvg = d3.select("#pulseDialSvg");
   dialSvg.selectAll("*").remove();
 
   const dialG = dialSvg.append("g").attr("transform", "translate(180, 160)");
   const innerR = 48;
-  const outerR = 124;
+  const outerR = 122;
+  const ringR = 152;
+  const labelR = (outerR + ringR) / 2;
 
   dialG.append("circle")
-    .attr("r", outerR + 14)
+    .attr("r", ringR)
     .attr("fill", "#fbf7f0")
     .attr("stroke", "#dfd5c5")
     .attr("stroke-width", 2);
@@ -634,7 +635,7 @@ function renderTemporalPulse(stats) {
       return COLORS[d.dominantBot] || "#1d3c6a";
     })
     .on("mousemove", (event, d) => {
-      setTip(`${d.label}\nTotal activity: ${d.total}\nChatGPT: ${d.chatgpt} · Gemini: ${d.gemini} · Claude: ${d.claude}`, event);
+      setTip(`${d.label}\nTotal activity: ${d.total.toFixed(1)}\nChatGPT: ${d.chatgpt.toFixed(1)} · Gemini: ${d.gemini.toFixed(1)} · Claude: ${d.claude.toFixed(1)}`, event);
     })
     .on("mouseleave", () => setTip(null));
 
@@ -646,8 +647,8 @@ function renderTemporalPulse(stats) {
   ].forEach((mk) => {
     const a = angle(mk.h) - Math.PI / 2;
     dialG.append("text")
-      .attr("x", Math.cos(a) * (outerR + 8))
-      .attr("y", Math.sin(a) * (outerR + 8))
+      .attr("x", Math.cos(a) * labelR)
+      .attr("y", Math.sin(a) * labelR)
       .attr("text-anchor", "middle")
       .attr("dy", "0.35em")
       .attr("font-size", "11px")
@@ -671,7 +672,6 @@ function renderTemporalPulse(stats) {
     .attr("fill", nightShare >= 25 ? "#ffffff" : "#182840")
     .text(sumTotal ? peakSlot.label : "–");
 
-  // ---- Right SVG: Smooth Layered Area Stream starting at 00:00 ------------
   const waveSvg = d3.select("#pulseWaveSvg");
   waveSvg.selectAll("*").remove();
 
@@ -721,29 +721,29 @@ function renderTemporalPulse(stats) {
     <div class="studio-metric-card">
       <div class="k">Peak Activity Hour</div>
       <div class="v">${sumTotal ? peakSlot.label : "None"}</div>
-      <div class="s">${peakSlot.total} interactions in peak slot</div>
+      <div class="s">${peakSlot.total.toFixed(1)} interactions in peak slot</div>
     </div>
     <div class="studio-metric-card">
       <div class="k">Late-Night Share (12a–5a)</div>
       <div class="v">${nightShare.toFixed(1)}%</div>
-      <div class="s">${nightTotal} late-night interactions</div>
+      <div class="s">${nightTotal.toFixed(1)} late-night interactions</div>
     </div>
     <div class="studio-metric-card">
       <div class="k">Active Hours (00–23h)</div>
       <div class="v">${hourlyData.filter((d) => d.total > 0).length} / 24h</div>
-      <div class="s">Hours with at least 1 query</div>
+      <div class="s">Hours with recorded activity</div>
     </div>
     <div class="studio-metric-card">
       <div class="k">Cadence Status</div>
-      <div class="v">${nightShare >= 25 ? "Burnout Risk" : "Balanced"}</div>
+      <div class="v">${nightShare >= 25 ? "Late-Night Peak" : "Balanced"}</div>
       <div class="s">Based on circadian usage window</div>
     </div>
   `;
 
   document.getElementById("pulseCaution").textContent =
     nightShare >= 25
-      ? "Cautionary Alert: Over a quarter of your AI usage occurs between midnight and 5 AM. Late-night cognitive offloading often correlates with academic burnout."
-      : "Your AI usage is concentrated during standard daytime study hours. Maintaining clear offline boundaries at night supports retention.";
+      ? "Cautionary Alert: Over a quarter of recorded activity occurs between midnight and 5 AM, a window often associated with late-night cramming and sleep loss."
+      : "Recorded activity is concentrated during standard daytime study hours.";
 }
 
 // ============================================================================
@@ -855,7 +855,6 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     ? `Drag blocks with your mouse · Bucket capped at ${maxBodies} shapes (${fmtTokens(maxShownTokens)} of ${fmtTokens(totalTokens)} shown @ ${fmtTokens(tokensPerBlock)}/shape)`
     : `Drag blocks with your mouse · ${Math.min(maxBodies, rawBlocksNeeded)} / ${maxBodies} shapes shown (${fmtTokens(tokensPerBlock)}/shape · max ${fmtTokens(maxShownTokens)})`;
 
-  // Expanded literary equivalents covering single novels, multi-volume trilogies, and complete series
   const pages = totalTokens / 350;
   const gatsbyPct = Math.min(100, (totalTokens / 64000) * 100);
   const lotrPct = Math.min(100, (totalTokens / 600000) * 100);
@@ -874,21 +873,21 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     </div>
     <div class="book-card">
       <h3>The Lord of the Rings Trilogy (~600k tok)</h3>
-      <div class="sub">${lotrPct.toFixed(1)}% of Tolkien's complete 3-volume epic</div>
+      <div class="sub">${lotrPct.toFixed(1)}% of J.R.R. Tolkien's complete 3-volume epic</div>
       <div class="book-progress"><div style="width:${lotrPct}%"></div></div>
     </div>
     <div class="book-card">
       <h3>Harry Potter Complete 7-Book Series (~1.45M tok)</h3>
-      <div class="sub">${hpSeriesPct.toFixed(1)}% of the entire 7-volume collection</div>
+      <div class="sub">${hpSeriesPct.toFixed(1)}% of J.K. Rowling's entire 7-volume collection</div>
       <div class="book-progress"><div style="width:${hpSeriesPct}%"></div></div>
     </div>
   `;
 
   document.getElementById("tokenCaution").textContent = overloaded
-    ? `Over 100k tokens: heavy context load (${fmtTokens(totalTokens)} total). Start fresh chats to avoid re-sending long histories.`
-    : "Token weight represents both your prompts and the model's replies. Drag shapes inside the bucket or click '+ Drop Reasoning Burst'.";
+    ? `Over 100k tokens in this view (${fmtTokens(totalTokens)} total). Long chat histories re-send context on every turn.`
+    : "Token weight represents both prompts and replies (~4 characters per token). Drag shapes or click '+ Drop Reasoning Burst'.";
 
-  const physicsKey = `${state.simPreset}|${totalTokens}|${tokenByBot.chatgpt}|${tokenByBot.gemini}|${tokenByBot.claude}`;
+  const physicsKey = `${state.simPreset}|${Math.round(totalTokens)}|${Math.round(tokenByBot.chatgpt)}|${Math.round(tokenByBot.gemini)}|${Math.round(tokenByBot.claude)}`;
   if (!forceRebuild && physicsEngine && lastPhysicsTokenKey === physicsKey) {
     return;
   }
@@ -904,7 +903,7 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     engine,
     options: {
       width: 580,
-      height: 350,
+      height: 460,
       wireframes: false,
       background: "#e6f0fa",
     },
@@ -916,16 +915,25 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     isStatic: true,
     render: { fillStyle: wallColor },
   };
-  const floor = Matter.Bodies.rectangle(290, 326, 500, 16, wallOpts);
-  const leftWall = Matter.Bodies.rectangle(48, 206, 16, 256, wallOpts);
-  const rightWall = Matter.Bodies.rectangle(532, 206, 16, 256, wallOpts);
+  const floor = Matter.Bodies.rectangle(290, 436, 500, 16, wallOpts);
+  const leftWall = Matter.Bodies.rectangle(48, 261, 16, 366, wallOpts);
+  const rightWall = Matter.Bodies.rectangle(532, 261, 16, 366, wallOpts);
+  // Invisible upper guide walls flush with the bucket sides keep every falling
+  // or bouncing token inside the bucket channel (x = 56..524).
+  const guideOpts = { isStatic: true, render: { visible: false } };
+  const leftGuide = Matter.Bodies.rectangle(48, -600, 16, 1356, guideOpts);
+  const rightGuide = Matter.Bodies.rectangle(532, -600, 16, 1356, guideOpts);
 
-  Matter.Composite.add(engine.world, [floor, leftWall, rightWall]);
+  Matter.Composite.add(engine.world, [floor, leftWall, rightWall, leftGuide, rightGuide]);
 
   const botQueue = allocatePhysicsBodies(tokenByBot, totalTokens, tokensPerBlock, maxBodies);
+  const cols = 10;
   const bodies = botQueue.map((bot, i) => {
-    const x = 90 + ((i * 37) % 400);
-    const y = -20 - Math.floor(i / 14) * 26;
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const stagger = (row % 2) * 10 - 5;
+    const x = 110 + col * 40 + stagger;
+    const y = -16 - row * 32;
     return createBotPhysicsBody(x, y, bot);
   });
 
@@ -947,6 +955,21 @@ function renderTokenPhysics(stats, forceRebuild = false) {
   Matter.Runner.run(runner, engine);
 }
 
+function syncStudioHeight() {
+  const studio = document.getElementById("interactiveStudio");
+  const eco = document.getElementById("pane-ecosystem");
+  if (!studio || !eco) return;
+  if (window.innerWidth <= 840) {
+    studio.style.removeProperty("--studio-pane-h");
+    return;
+  }
+  if (!eco.hidden) {
+    studio.style.removeProperty("--studio-pane-h");
+    const h = Math.round(eco.getBoundingClientRect().height);
+    if (h > 0) studio.style.setProperty("--studio-pane-h", `${h}px`);
+  }
+}
+
 function renderStudio(stats, forcePhysicsRebuild = false) {
   const panes = {
     ecosystem: document.getElementById("pane-ecosystem"),
@@ -956,68 +979,71 @@ function renderStudio(stats, forcePhysicsRebuild = false) {
   for (const [k, el] of Object.entries(panes)) {
     if (el) el.hidden = k !== state.studioScreen;
   }
+  syncSimMenu(panes[state.studioScreen]);
 
   if (state.studioScreen !== "tokens") {
     stopPhysics();
     lastPhysicsTokenKey = null;
   }
 
-  if (state.studioScreen === "ecosystem") renderEcosystemDiorama(stats);
-  else if (state.studioScreen === "pulse") renderTemporalPulse(stats);
-  else if (state.studioScreen === "tokens") renderTokenPhysics(stats, forcePhysicsRebuild);
-}
-
-// ============================================================================
-// EXISTING DASHBOARD RENDERERS (Preserved for E2E & Full Analytics)
-// ============================================================================
-
-function fmtMetric(metric, value) {
-  if (metric === "bytes" || metric === "sent" || metric === "received") return fmtBytes(value);
-  if (metric === "energy") return fmtWh(value);
-  if (metric === "water") return fmtWater(value);
-  if (metric === "co2") return fmtCo2(value);
-  if (metric === "tokens") return fmtTokens(value);
-  return Math.round(value).toLocaleString();
-}
-
-function seriesFor() {
-  const stats = state.stats;
-  if (state.range === "hours") return lastHours(stats, 24);
-  if (state.range === "days7") return lastDays(stats, 7);
-  return lastDays(stats, 30);
-}
-
-function tickEvery() {
-  if (state.range === "hours") return 3;
-  if (state.range === "days7") return 1;
-  return 4;
-}
-
-function visibleBots() {
-  const keys = Object.keys(CHATBOTS);
-  if (state.isolate) return keys.filter((k) => k === state.isolate);
-  return keys.filter((k) => !state.hidden[k]);
-}
-
-function showOther() {
-  return false;
-}
-
-function colTotal(period) {
-  let n = 0;
-  for (const bot of visibleBots()) n += periodMetric(period, bot, state.metric, state.scenario);
-  if (showOther()) {
-    if (state.metric === "requests") n += period.nonAi.requests || 0;
-    else if (state.metric === "sent") n += period.nonAi.bytes || 0;
-    else if (state.metric === "received") n += period.nonAi.bytesIn || 0;
-    else n += trafficBytes(period.nonAi);
+  if (state.studioScreen === "ecosystem") {
+    renderEcosystemDiorama(stats);
+    syncStudioHeight();
+  } else if (state.studioScreen === "pulse") {
+    renderTemporalPulse(stats);
+  } else if (state.studioScreen === "tokens") {
+    renderTokenPhysics(stats, forcePhysicsRebuild);
   }
-  return n;
 }
 
-function hasAny(series) {
-  return series.some((item) => colTotal(item.period) > 0);
+// Preview State menu: one menu shared by all three screens. It sits in the open
+// screen's footer, shows the chosen state, and turns gold when not showing live data.
+function syncSimMenu(pane) {
+  const menu = document.getElementById("simMenu");
+  const foot = pane && pane.querySelector(".studio-foot");
+  if (foot && menu.parentElement !== foot) foot.appendChild(menu);
+  const preset = SIM_PRESETS[state.simPreset];
+  document.getElementById("simCurrent").textContent = preset ? preset.label : "Live Data";
+  document.getElementById("simBtn").classList.toggle("is-preview", Boolean(preset));
 }
+
+function setSimMenuOpen(open, focusButton = false) {
+  const btn = document.getElementById("simBtn");
+  const pop = document.getElementById("simSeg");
+  pop.hidden = !open;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    (pop.querySelector('[aria-pressed="true"]') || pop.querySelector("button")).focus();
+  } else if (focusButton) {
+    btn.focus();
+  }
+}
+
+function wireSimMenu() {
+  const btn = document.getElementById("simBtn");
+  const pop = document.getElementById("simSeg");
+  btn.addEventListener("click", () => setSimMenuOpen(pop.hidden));
+  // Picking a state: wireSeg updates state and redraws; this just closes the menu.
+  pop.addEventListener("click", (event) => {
+    if (event.target.closest("button")) setSimMenuOpen(false, true);
+  });
+  pop.addEventListener("keydown", (event) => {
+    const items = [...pop.querySelectorAll("button")];
+    const i = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") items[(i + 1) % items.length].focus();
+    else if (event.key === "ArrowUp") items[(i - 1 + items.length) % items.length].focus();
+    else if (event.key === "Escape") setSimMenuOpen(false, true);
+    else return;
+    event.preventDefault();
+  });
+  document.addEventListener("click", (event) => {
+    if (!pop.hidden && !event.target.closest("#simMenu")) setSimMenuOpen(false);
+  });
+}
+
+// ============================================================================
+// STANDARD DASHBOARD RENDERERS
+// ============================================================================
 
 function setTip(html, event) {
   const tip = document.getElementById("tip");
@@ -1039,61 +1065,310 @@ function setTip(html, event) {
   tip.style.top = y + "px";
 }
 
+// ---------------------------------------------------------------------------
+// Usage over time (D / W / M tabs, chatbot chips, stacked bars)
+// ---------------------------------------------------------------------------
+
+const BOT_ORDER = ["chatgpt", "gemini", "claude"]; // bottom to top in each stack
+const BOT_SHAPE = { chatgpt: "leg-sq", gemini: "leg-ci", claude: "leg-tr" };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function dateFromDayKey(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function fmtShortDate(d) {
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function fmtHour(h) {
+  const hh = ((h % 24) + 24) % 24;
+  const n = hh % 12 === 0 ? 12 : hh % 12;
+  return `${n} ${hh < 12 ? "AM" : "PM"}`;
+}
+
+function fmtHourRange(h) {
+  const a = fmtHour(h).split(" ");
+  const b = fmtHour(h + 1).split(" ");
+  return a[1] === b[1] ? `${a[0]}–${b[0]} ${b[1]}` : `${a.join(" ")}–${b.join(" ")}`;
+}
+
+function fmtCompact(v) {
+  const n = Number(v) || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+  if (n >= 1e4) return Math.round(n / 1e3) + "k";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return n.toLocaleString(undefined, { maximumFractionDigits: n >= 10 ? 0 : 1 });
+}
+
+function fmtUsage(v) {
+  if (state.metric === "tokens") return fmtCompact(v);
+  return fmtPrompts(v);
+}
+
+function usageUnit() {
+  return state.metric === "tokens" ? "tokens" : "prompts";
+}
+
+function visibleBots() {
+  if (state.isolate) return [state.isolate];
+  return BOT_ORDER.filter((k) => !state.hidden[k]);
+}
+
+function botValue(period, bot) {
+  return periodMetric(period, bot, state.metric, state.scenario);
+}
+
+function periodValue(period, bots = visibleBots()) {
+  return bots.reduce((sum, bot) => sum + botValue(period, bot), 0);
+}
+
+// One entry per bar: { period, tick (axis label or ""), title (tooltip heading) }.
+function usageSeries(range = state.range) {
+  const stats = state.stats;
+  if (range === "day") {
+    const today = new Date();
+    const prefix = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}T`;
+    const out = [];
+    for (let h = 0; h < 24; h++) {
+      const key = prefix + pad2(h);
+      out.push({
+        key,
+        period: (stats.hours && stats.hours[key]) || null,
+        tick: h % 6 === 0 ? fmtHour(h) : "",
+        title: fmtHourRange(h),
+        hour: h,
+        future: h > today.getHours(),
+      });
+    }
+    return out;
+  }
+  const n = range === "week" ? 7 : 30;
+  return lastDays(stats, n).map((item) => {
+    const d = dateFromDayKey(item.key);
+    let tick = "";
+    if (range === "week") tick = WEEKDAYS[d.getDay()];
+    else if (d.getDay() === 1) tick = fmtShortDate(d); // label Mondays in the 30-day view
+    return {
+      key: item.key,
+      period: item.period,
+      tick,
+      title: `${WEEKDAYS[d.getDay()]}, ${fmtShortDate(d)}`,
+      date: d,
+    };
+  });
+}
+
+// Round the axis top to 1, 2, 3, 4, 5, 6, 8 or 10 × 10^k so the midpoint is a clean number too.
+function niceTop(max) {
+  if (!(max > 0)) return state.metric === "tokens" ? 1000 : 10;
+  if (state.metric === "prompts" && max <= 2) return 2;
+  const pow = Math.pow(10, Math.floor(Math.log10(max)));
+  // Under 10 prompts, use even tops so the midpoint label is a whole number.
+  const steps = state.metric === "prompts" && pow === 1 ? [2, 4, 6, 8, 10] : [1, 2, 3, 4, 5, 6, 8, 10];
+  for (const step of steps) {
+    if (step * pow >= max) return step * pow;
+  }
+  return 10 * pow;
+}
+
+// A bar with 4px rounded top corners and a square base.
+function roundedTopPath(x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h));
+  return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`;
+}
+
+function renderUsageHeader(series) {
+  const bots = visibleBots();
+  const total = series.reduce((s, item) => s + (item.period ? periodValue(item.period, bots) : 0), 0);
+  const isoName = state.isolate ? ` · ${NAMES[state.isolate]}` : "";
+  const kicker = document.getElementById("usageKicker");
+  const value = document.getElementById("usageValue");
+  const unit = document.getElementById("usageUnit");
+  const range = document.getElementById("usageRange");
+  unit.textContent = usageUnit();
+
+  if (state.range === "day") {
+    kicker.textContent = "Total" + isoName;
+    value.textContent = fmtUsage(total);
+    range.textContent = "Today";
+  } else {
+    kicker.textContent = "Daily average" + isoName;
+    value.textContent = fmtUsage(total / series.length);
+    const first = series[0].date;
+    const last = series[series.length - 1].date;
+    const startYear = first.getFullYear() !== last.getFullYear() ? `, ${first.getFullYear()}` : "";
+    range.textContent = `${fmtShortDate(first)}${startYear}–${fmtShortDate(last)}, ${last.getFullYear()}`;
+  }
+  return total;
+}
+
+function renderUsagePill(series, total) {
+  const label = document.getElementById("pillLabel");
+  const value = document.getElementById("pillValue");
+  const bots = visibleBots();
+  const values = series.map((item) => (item.period ? periodValue(item.period, bots) : 0));
+  const peak = values.indexOf(Math.max(...values));
+
+  if (state.range === "day") {
+    label.textContent = "Busiest hour";
+    value.textContent = total > 0 ? series[peak].title : "No activity yet today";
+    return;
+  }
+
+  if (state.range === "week") {
+    const prior = lastDays(state.stats, 14).slice(0, 7);
+    const before = prior.reduce((s, item) => s + periodValue(item.period, bots), 0);
+    if (!before) {
+      // No earlier week yet: show the busiest day of this week instead.
+      label.textContent = "Busiest day";
+      value.textContent = total > 0 ? series[peak].title : "No activity yet";
+    } else {
+      label.textContent = "Trend";
+      const pct = ((total - before) / before) * 100;
+      if (Math.abs(pct) < 0.5) value.textContent = "Same as last week";
+      else value.textContent = `${pct > 0 ? "Up" : "Down"} ${Math.abs(pct).toFixed(0)}% from last week`;
+    }
+    return;
+  }
+
+  if (state.isolate) {
+    const all = series.reduce((s, item) => s + periodValue(item.period, BOT_ORDER), 0);
+    label.textContent = `Share of your ${usageUnit()}`;
+    value.textContent = all > 0 ? `${((total / all) * 100).toFixed(0)}%` : "–";
+    return;
+  }
+  label.textContent = "Busiest day";
+  value.textContent = total > 0 ? series[peak].title : "No activity yet";
+}
+
 function renderChart() {
   const el = document.getElementById("chart");
   const empty = document.getElementById("chartEmpty");
-  const series = seriesFor();
-  el.replaceChildren();
-  const max = Math.max(1, ...series.map((item) => colTotal(item.period)));
-  const every = tickEvery();
+  const series = usageSeries();
   const bots = visibleBots();
+  const drawBots = BOT_ORDER.filter((b) => bots.includes(b));
+  const total = renderUsageHeader(series);
+  renderUsagePill(series, total);
 
+  const width = Math.max(280, el.clientWidth || 640);
+  const height = 217;
+  const m = { top: 10, right: 46, bottom: 24, left: 1 };
+  const plotW = width - m.left - m.right;
+  const plotH = height - m.top - m.bottom;
+
+  const values = series.map((item) => (item.period ? periodValue(item.period, bots) : 0));
+  const top = niceTop(Math.max(0, ...values));
+  const y = (v) => m.top + plotH - (v / top) * plotH;
+  const band = plotW / series.length;
+  const barW = Math.max(3, Math.min(band * 0.7, 56));
+  const GAP = 2;
+
+  const svg = d3.create("svg")
+    .attr("width", width)
+    .attr("height", height)
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .attr("role", "img")
+    .attr("aria-label", `Stacked bar chart of ${usageUnit()} by chatbot`);
+
+  // Recessive grid: lines at 0, midpoint and top, labels on the right.
+  const grid = svg.append("g").attr("class", "u-grid");
+  for (const v of [0, top / 2, top]) {
+    grid.append("line")
+      .attr("class", v === 0 ? "u-base" : "u-line")
+      .attr("x1", m.left).attr("x2", m.left + plotW)
+      .attr("y1", y(v)).attr("y2", y(v));
+    grid.append("text")
+      .attr("class", "u-ylab")
+      .attr("x", m.left + plotW + 8).attr("y", y(v))
+      .attr("dy", "0.35em")
+      .text(state.metric === "tokens" ? fmtCompact(v) : fmtPrompts(v));
+  }
+  grid.append("line")
+    .attr("class", "u-line")
+    .attr("x1", m.left).attr("x2", m.left)
+    .attr("y1", m.top).attr("y2", m.top + plotH);
+
+  // Dotted guide and label at each tick.
   series.forEach((item, i) => {
-    const col = document.createElement("div");
-    col.className = "col";
-    const stack = document.createElement("div");
-    stack.className = "stack";
-    const parts = [];
-    for (const bot of bots) {
-      const v = periodMetric(item.period, bot, state.metric, state.scenario);
-      parts.push({ bot, v, color: COLORS[bot] });
-    }
-    if (showOther()) {
-      let v = trafficBytes(item.period.nonAi);
-      if (state.metric === "requests") v = item.period.nonAi.requests || 0;
-      else if (state.metric === "sent") v = item.period.nonAi.bytes || 0;
-      else if (state.metric === "received") v = item.period.nonAi.bytesIn || 0;
-      parts.push({ bot: "other", v, color: COLORS.other });
-    }
-    for (const part of parts) {
-      const seg = document.createElement("div");
-      seg.className = "seg-bar";
-      seg.style.background = part.color;
-      seg.style.height = (part.v / max) * 100 + "%";
-      stack.appendChild(seg);
-    }
-    const tick = document.createElement("div");
-    tick.className = "tick";
-    tick.textContent = i % every === 0 ? item.label : "";
-    col.append(stack, tick);
-    col.addEventListener("mousemove", (event) => {
-      const lines = [item.label];
-      for (const part of parts) {
-        if (!part.v) continue;
-        const name = part.bot === "other" ? "Other sites" : NAMES[part.bot];
-        lines.push(`${name}: ${fmtMetric(state.metric, part.v)}`);
-      }
-      if (lines.length === 1) lines.push("No traffic in this bucket");
-      setTip(lines.join("\n"), event);
-    });
-    col.addEventListener("mouseleave", () => setTip(null));
-    el.appendChild(col);
+    if (!item.tick) return;
+    const x = m.left + i * band + (state.range === "week" ? band / 2 - barW / 2 : 0);
+    grid.append("line")
+      .attr("class", "u-dot")
+      .attr("x1", x).attr("x2", x)
+      .attr("y1", m.top).attr("y2", m.top + plotH + 16);
+    grid.append("text")
+      .attr("class", "u-xlab")
+      .attr("x", x + 4).attr("y", m.top + plotH + 15)
+      .text(item.tick);
   });
 
-  if (!hasAny(series)) {
+  const bars = svg.append("g");
+  series.forEach((item, i) => {
+    const x = m.left + i * band + (band - barW) / 2;
+    const col = bars.append("g").attr("class", "u-col");
+    col.append("rect")
+      .attr("class", "u-hover")
+      .attr("x", m.left + i * band).attr("y", m.top)
+      .attr("width", band).attr("height", plotH);
+
+    const parts = drawBots
+      .map((bot) => ({ bot, v: item.period ? botValue(item.period, bot) : 0 }))
+      .filter((p) => p.v > 0);
+    let base = m.top + plotH;
+    parts.forEach((p, idx) => {
+      const h = (p.v / top) * plotH;
+      const isTop = idx === parts.length - 1;
+      // Every segment above the first gives up 2px at its base as a surface gap.
+      const segH = idx === 0 ? h : Math.max(0, h - GAP);
+      const drawY = base - h;
+      if (segH > 0) {
+        col.append("path")
+          .attr("fill", COLORS[p.bot])
+          .attr("d", isTop
+            ? roundedTopPath(x, drawY, barW, segH, 4)
+            : `M${x},${drawY}h${barW}v${segH}h${-barW}Z`);
+      }
+      base -= h;
+    });
+
+    col.on("mousemove", (event) => {
+      const lines = [item.title];
+      let sum = 0;
+      for (const bot of [...drawBots].reverse()) {
+        const v = item.period ? botValue(item.period, bot) : 0;
+        sum += v;
+        lines.push(`${NAMES[bot]}: ${fmtUsage(v)}`);
+      }
+      if (drawBots.length > 1) lines.push(`Total: ${fmtUsage(sum)} ${usageUnit()}`);
+      if (item.future) lines.push("Later today");
+      setTip(lines.join("\n"), event);
+    });
+    col.on("mouseleave", () => setTip(null));
+  });
+
+  // Dashed average line when a single chatbot is isolated.
+  if (state.isolate && total > 0) {
+    const count = state.range === "day" ? new Date().getHours() + 1 : series.length;
+    const avg = total / count;
+    svg.append("line")
+      .attr("class", "u-avg")
+      .attr("x1", m.left).attr("x2", m.left + plotW)
+      .attr("y1", y(avg)).attr("y2", y(avg))
+      .append("title").text(`Average: ${fmtUsage(avg)} ${usageUnit()} per ${state.range === "day" ? "hour" : "day"}`);
+  }
+
+  el.replaceChildren(svg.node());
+
+  if (!values.some((v) => v > 0)) {
     empty.hidden = false;
-    empty.textContent =
-      "No prompts detected yet. Ask ChatGPT, Gemini, or Claude something, then refresh. Hourly history starts after this update.";
+    empty.textContent = "No activity recorded in this time window yet.";
   } else {
     empty.hidden = true;
   }
@@ -1102,72 +1377,74 @@ function renderChart() {
 function renderLegend() {
   const el = document.getElementById("legend");
   el.replaceChildren();
-  const items = Object.keys(CHATBOTS).map((bot) => ({ id: bot, name: NAMES[bot], color: COLORS[bot] }));
+  const items = [{ id: null, name: "All" }, ...BOT_ORDER.map((bot) => ({ id: bot, name: NAMES[bot] }))];
   for (const item of items) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chip";
-    const pressed = visibleBots().includes(item.id);
-    btn.setAttribute("aria-pressed", pressed ? "true" : "false");
-    btn.innerHTML = `<i class="swatch" style="background:${item.color}"></i>${item.name}`;
+    btn.setAttribute("aria-pressed", state.isolate === item.id ? "true" : "false");
+    if (item.id) {
+      const mark = document.createElement("i");
+      mark.className = BOT_SHAPE[item.id];
+      if (item.id === "claude") mark.style.borderBottomColor = COLORS[item.id];
+      else mark.style.background = COLORS[item.id];
+      btn.appendChild(mark);
+    }
+    btn.append(item.name);
     btn.addEventListener("click", () => {
-      state.hidden[item.id] = !state.hidden[item.id];
-      state.isolate = null;
+      state.isolate = item.id;
+      for (const bot of BOT_ORDER) state.hidden[bot] = false;
       render(state.stats);
     });
     el.appendChild(btn);
   }
 }
 
+// "By chatbot" rows inside the summary card, most tokens first.
 function renderBots(stats, ai) {
-  const bots = document.getElementById("bots");
-  bots.replaceChildren();
-  const maxBot = Math.max(1, ...Object.values(stats.ai).map((b) => {
-    const t = tokensOf(b);
-    return t.in + t.out;
-  }));
+  const el = document.getElementById("bots");
+  el.replaceChildren();
   const aiTok = tokensOf(ai);
   const aiTotal = aiTok.in + aiTok.out;
-  const impact = impactFor(stats, state.scenario);
-  for (const [key, bucket] of Object.entries(stats.ai)) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "card bot";
-    card.setAttribute("aria-pressed", state.isolate === key ? "true" : "false");
+  const rows = BOT_ORDER.map((key) => {
+    const bucket = stats.ai[key] || {};
     const t = tokensOf(bucket);
-    const botTok = t.in + t.out;
-    const ofAi = aiTotal ? ((botTok / aiTotal) * 100).toFixed(1) : "0.0";
-    card.innerHTML = `
-      <div class="bot-name"><span class="dot" style="background:${COLORS[key]}"></span>${NAMES[key] || key}</div>
-      <div class="bot-bytes">${fmtTokens(botTok)}</div>
-      <div class="l" style="color:var(--muted);font-size:12px">
-        ${fmtTokens(t.in)} in · ${fmtTokens(t.out)} out · ${(bucket.prompts || 0).toLocaleString()} prompts · ${ofAi}% of AI tokens
-      </div>
-      <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
-        ${(bucket.unrecognizedReplies || 0).toLocaleString()} responses seen but unrecognized
-      </div>
-      <div class="l" style="color:var(--muted);font-size:12px;margin-top:4px">
-        ${fmtWh(impact.byBot[key].wh)} · ${fmtCo2(impact.byBot[key].co2g)} · ${fmtWater(impact.byBot[key].waterMl)}
-      </div>
-      <div class="hbar"><div style="width:${(botTok / maxBot) * 100}%;background:${COLORS[key]}"></div></div>
+    return { key, in: t.in, out: t.out, tok: t.in + t.out, prompts: bucket.prompts || 0 };
+  }).sort((a, b) => b.tok - a.tok);
+
+  for (const r of rows) {
+    const share = aiTotal ? (r.tok / aiTotal) * 100 : 0;
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "bot-row";
+    const isolated = state.isolate === r.key;
+    row.setAttribute("aria-pressed", isolated ? "true" : "false");
+    row.title = isolated ? `Click to show all chatbots` : `Click to isolate ${NAMES[r.key]}`;
+    row.innerHTML = `
+      <span class="br-name">
+        <i class="dot" style="background:${COLORS[r.key]}"></i>
+        <strong>${NAMES[r.key]}</strong>
+        <span class="br-sub">${fmtCompact(r.in)} in · ${fmtCompact(r.out)} out</span>
+      </span>
+      <span class="br-share br-share-col">
+        <span class="br-bar"><i style="width:${share}%;background:${COLORS[r.key]}"></i></span>
+        <span class="br-pct">${share.toFixed(0)}%</span>
+      </span>
+      <span class="br-num">${fmtPrompts(r.prompts)}</span>
+      <span class="br-num br-tok">${fmtCompact(r.tok)}</span>
     `;
-    card.addEventListener("click", () => {
-      state.isolate = state.isolate === key ? null : key;
+    row.addEventListener("click", () => {
+      state.isolate = state.isolate === r.key ? null : r.key;
       render(stats);
     });
-    bots.appendChild(card);
+    el.appendChild(row);
   }
 }
 
+// Fills the "Estimated environmental impact" section with scenario selector, cards, and equivalents.
 function renderImpact(stats) {
   const impact = impactFor(stats, state.scenario);
   const scenario = IMPACT_SCENARIOS[state.scenario];
-  document.getElementById("leadWh").textContent = fmtWh(impact.wh);
-  document.getElementById("leadCo2").textContent = fmtCo2(impact.co2g);
-  document.getElementById("leadWater").textContent = fmtWater(impact.waterMl);
-  document.getElementById("leadNote").textContent = impact.prompts
-    ? `${impact.prompts.toLocaleString()} detected prompts · ${scenario.label}`
-    : "No prompts detected yet — estimates appear after you send chatbot messages.";
 
   const seg = document.getElementById("scenarioSeg");
   if (!seg.dataset.ready) {
@@ -1192,108 +1469,74 @@ function renderImpact(stats) {
 
   const grid = document.getElementById("impactGrid");
   grid.replaceChildren();
+  const icons = {
+    energy: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M13.3 2.5L5.8 13.1h5.4l-1.1 8.4 8.1-11.2h-5.4l.5-7.8Z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>`,
+    carbon: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M7.5 18.5h9.2a4.3 4.3 0 0 0 .6-8.55A5.5 5.5 0 0 0 6.8 8.3a3.9 3.9 0 0 0 .7 10.2Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="9.8" cy="14.2" r="1.15" fill="currentColor"/>
+      <circle cx="14.2" cy="13.2" r="1.45" fill="currentColor" fill-opacity="0.7"/>
+      <circle cx="12.5" cy="16" r="0.95" fill="currentColor" fill-opacity="0.55"/>
+    </svg>`,
+    water: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2.8C12 2.8 5.8 10 5.8 14.4a6.2 6.2 0 1 0 12.4 0C18.2 10 12 2.8 12 2.8Z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M9.4 14.7a2.8 2.8 0 0 0 2.6 2.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>`,
+  };
   const cards = [
-    { title: "Electricity", value: fmtWh(impact.wh), sub: "Data-center compute and overhead", art: "images/icon-energy.jpg" },
-    { title: "Carbon dioxide", value: fmtCo2(impact.co2g), sub: "CO₂-equivalent, inference only", art: "images/icon-carbon.jpg" },
-    { title: "Water", value: fmtWater(impact.waterMl), sub: "Mostly evaporative cooling", art: "images/icon-water.jpg" },
+    { key: "energy", id: "leadWh", title: "Electricity", value: fmtWh(impact.wh), sub: "Data-center compute & overhead" },
+    { key: "carbon", id: "leadCo2", title: "Carbon dioxide", value: fmtCo2(impact.co2g), sub: "CO₂-equivalent, inference only" },
+    { key: "water", id: "leadWater", title: "Water", value: fmtWater(impact.waterMl), sub: "Mostly evaporative cooling" },
   ];
   for (const c of cards) {
-    const el = document.createElement("section");
-    el.className = "card impact";
-    el.innerHTML = `<img class="art" src="${c.art}" alt="">
-      <div class="l" style="color:var(--muted);font-size:12px">${c.title}</div>
-      <div class="big">${c.value}</div><div class="mini">${c.sub}</div>`;
+    const el = document.createElement("div");
+    el.className = "env-row";
+    el.innerHTML = `<span class="env-icon env-icon--${c.key}">${icons[c.key]}</span>
+      <div class="env-meta"><span class="l">${c.title}</span><span class="env-sub">${c.sub}</span></div>
+      <span class="n" id="${c.id}">${c.value}</span>`;
     grid.appendChild(el);
   }
 
   const eq = equivalents(impact);
   const eqEl = document.getElementById("eq");
-  const car = eq.carMeters;
-  const carLabel =
-    car >= 1000 ? (car / 1000).toFixed(1) + " km of average car travel" :
-    car >= 1 ? Math.round(car) + " m of average car travel" :
-    "less than a meter of average car travel";
   eqEl.replaceChildren();
+
+  const fmtDurationMin = (mins) =>
+    mins >= 120 ? `${(mins / 60).toFixed(1)} hrs` :
+    mins >= 1 ? `${Math.round(mins)} min` :
+    mins >= 0.1 ? `${mins.toFixed(1)} min` :
+    "< 0.1 min";
+
+  const fmtDurationSec = (secs) =>
+    secs >= 7200 ? `${(secs / 3600).toFixed(1)} hrs` :
+    secs >= 120 ? `${(secs / 60).toFixed(1)} min` :
+    secs >= 1 ? `${Math.round(secs)} sec` :
+    secs >= 0.1 ? `${secs.toFixed(1)} sec` :
+    "< 0.1 sec";
+
+  // 55 g CO2e / hr (Carbon Trust HD video streaming benchmark)
+  const streamMins = (impact.co2g / 55) * 60;
+  // EPA WaterSense 7.6 L/min (2.0 gpm) showerhead (~126 mL / sec)
+  const showerSecs = impact.waterMl / 126;
+
   const pills = [
-    `${eq.phoneCharges.toFixed(1)} smartphone charges`,
-    `${eq.ledMinutes.toFixed(0)} min of a 10 W LED bulb`,
-    `${eq.tvSeconds.toFixed(0)} sec of a 100 W TV`,
-    `${eq.cups < 0.05 ? eq.cups.toFixed(3) : eq.cups.toFixed(2)} cups of water`,
-    carLabel,
+    `${fmtDurationMin(eq.ledMinutes)} of a 10 W LED bulb`,
+    `${fmtDurationSec(eq.tvSeconds)} of a 100 W TV`,
+    `${fmtDurationMin(streamMins)} of HD streaming`,
+    `${fmtDurationSec(showerSecs)} of a 7.6 L/min shower`,
   ];
   if (!impact.prompts) {
-    eqEl.innerHTML = `<span>Equivalents will appear once prompts are detected.</span>`;
+    const empty = document.createElement("span");
+    empty.className = "eq-empty";
+    empty.textContent = "Equivalents will appear once prompts are detected.";
+    eqEl.appendChild(empty);
   } else {
     for (const p of pills) {
       const span = document.createElement("span");
       span.textContent = p;
       eqEl.appendChild(span);
     }
-  }
-}
-
-function renderMix(stats) {
-  const mix = document.getElementById("mix");
-  const legend = document.getElementById("mixLegend");
-  mix.replaceChildren();
-  legend.replaceChildren();
-  const parts = Object.keys(CHATBOTS).map((bot) => {
-    const t = tokensOf(stats.ai[bot]);
-    return { name: NAMES[bot], color: COLORS[bot], v: t.in + t.out };
-  });
-  const total = parts.reduce((sum, p) => sum + p.v, 0);
-  for (const p of parts) {
-    const span = document.createElement("span");
-    span.style.background = p.color;
-    span.style.width = total ? (p.v / total) * 100 + "%" : "0";
-    mix.appendChild(span);
-    const lab = document.createElement("span");
-    lab.innerHTML = `<i class="swatch" style="background:${p.color}"></i>${p.name} ${total ? ((p.v / total) * 100).toFixed(1) : "0.0"}%`;
-    legend.appendChild(lab);
-  }
-}
-
-function renderTokens(stats) {
-  const ai = sumAi(stats.ai);
-  const inn = bytesToTokens(ai.promptInBytes);
-  const out = bytesToTokens(ai.promptOutBytes);
-  const total = inn + out;
-  document.getElementById("tokenHeadline").textContent = total ? fmtTokens(total) : "–";
-  document.getElementById("tokenSub").textContent = total
-    ? `${fmtTokens(inn)} estimated in prompts · ${fmtTokens(out)} estimated in replies`
-    : "Reload the chatbot tab, then send a message. Tokens are estimated from the message text, about 4 characters each.";
-
-  const split = document.getElementById("tokenSplit");
-  split.replaceChildren();
-  const inSeg = document.createElement("span");
-  inSeg.className = "split-in";
-  inSeg.style.width = total ? (inn / total) * 100 + "%" : "0";
-  const outSeg = document.createElement("span");
-  outSeg.className = "split-out";
-  outSeg.style.width = total ? (out / total) * 100 + "%" : "0";
-  split.append(inSeg, outSeg);
-
-  const legend = document.getElementById("tokenLegend");
-  legend.innerHTML = `
-    <span><i class="swatch" style="background:#1d3c6a"></i>Input (prompt bodies)</span>
-    <span><i class="swatch" style="background:#c8964b"></i>Output (response length, if visible)</span>
-  `;
-
-  const rows = document.getElementById("tokenBots");
-  rows.replaceChildren();
-  const maxTok = Math.max(1, ...Object.values(stats.ai).map((b) => tokensOf(b).in + tokensOf(b).out));
-  for (const [key, bucket] of Object.entries(stats.ai)) {
-    const t = tokensOf(bucket);
-    const row = document.createElement("div");
-    row.className = "token-row";
-    const barIn = maxTok ? (t.in / maxTok) * 100 : 0;
-    const barOut = maxTok ? (t.out / maxTok) * 100 : 0;
-    row.innerHTML = `
-      <span>${NAMES[key]}</span>
-      <span class="bar"><i style="width:${barIn}%;background:#1d3c6a"></i><i style="width:${barOut}%;background:${COLORS[key]}"></i></span>
-      <span class="num">${fmtTokens(t.in + t.out)}</span>
-    `;
-    rows.appendChild(row);
   }
 }
 
@@ -1319,11 +1562,11 @@ function renderTable(stats) {
     };
     const tr = document.createElement("tr");
     tr.innerHTML = `
-        <td>${item.key}</td>
-        <td class="num">${fmtTokens(tok(item.period.ai.chatgpt))}</td>
-        <td class="num">${fmtTokens(tok(item.period.ai.gemini))}</td>
-        <td class="num">${fmtTokens(tok(item.period.ai.claude))}</td>
-      <td class="num">${ai.prompts.toLocaleString()}</td>
+      <td>${item.key}</td>
+      <td class="num">${fmtTokens(tok(item.period.ai.chatgpt))}</td>
+      <td class="num">${fmtTokens(tok(item.period.ai.gemini))}</td>
+      <td class="num">${fmtTokens(tok(item.period.ai.claude))}</td>
+      <td class="num">${fmtPrompts(ai.prompts)}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes) + bytesToTokens(ai.promptOutBytes))}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptInBytes))}</td>
       <td class="num">${fmtTokens(bytesToTokens(ai.promptOutBytes))}</td>
@@ -1341,19 +1584,17 @@ function render(stats, forcePhysicsRebuild = false) {
   const tokTotal = tokIn + tokOut;
 
   document.getElementById("share").textContent = tokTotal ? fmtTokens(tokTotal) : "–";
-  document.getElementById("promptTotal").textContent = ai.prompts.toLocaleString();
-  document.getElementById("tokIn").textContent = fmtTokens(tokIn);
-  document.getElementById("tokOut").textContent = fmtTokens(tokOut);
-  document.getElementById("prompts").textContent = ai.prompts.toLocaleString();
-  document.getElementById("tokTotal").textContent = fmtTokens(tokTotal);
+  document.getElementById("promptTotal").textContent = ai.prompts
+    ? fmtPrompts(ai.prompts)
+    : "0";
+  document.getElementById("tokIn").textContent = fmtCompact(tokIn);
+  document.getElementById("tokOut").textContent = fmtCompact(tokOut);
   document.getElementById("since").textContent =
     "Counting since " + new Date(stats.since).toLocaleString() + " · stays on this device unless you share it";
   renderSharePreview(stats);
 
-  renderMix(stats);
   renderBots(stats, ai);
   renderImpact(stats);
-  renderTokens(stats);
   renderLegend();
   renderChart();
   renderTable(stats);
@@ -1369,9 +1610,6 @@ function wireSeg(id, attr, key, forcePhysics = false) {
     state[key] = btn.dataset[attr];
     for (const b of event.currentTarget.querySelectorAll("button")) {
       b.setAttribute("aria-pressed", b === btn ? "true" : "false");
-    }
-    if (key === "metric") {
-      state.hidden.other = true;
     }
     render(state.stats, forcePhysics);
   });
@@ -1405,7 +1643,7 @@ function paintSendControl(status) {
   const send = document.getElementById("shareStats");
   if (!status || !send) return { disabled: false, remainingMs: 0 };
   latestShareStatus = status;
-  const state = sendButtonState(
+  const btnState = sendButtonState(
     status.lastShareAt || null,
     Date.now(),
     shareAnswer ? shareAnswer.retryAfterSec : undefined,
@@ -1413,25 +1651,25 @@ function paintSendControl(status) {
     SHARE_MIN_INTERVAL_MS,
   );
   const label = status.autoShare ? "Send now" : "Send my stats";
-  send.disabled = state.disabled;
-  send.textContent = state.disabled ? label + " · " + formatShareWait(state.remainingMs) : label;
-  if (state.disabled && !cooldownTimer) cooldownTimer = setInterval(onCooldownTick, 1000);
-  if (!state.disabled && cooldownTimer) {
+  send.disabled = btnState.disabled;
+  send.textContent = btnState.disabled ? label + " · " + formatShareWait(btnState.remainingMs) : label;
+  if (btnState.disabled && !cooldownTimer) cooldownTimer = setInterval(onCooldownTick, 1000);
+  if (!btnState.disabled && cooldownTimer) {
     clearInterval(cooldownTimer);
     cooldownTimer = null;
   }
-  return state;
+  return btnState;
 }
 
 function onCooldownTick() {
   const status = latestShareStatus;
   if (!status) return;
-  const state = paintSendControl(status);
-  if (showCooldownMessage && state.disabled) {
-    setShareStatus(shareStatusMessage("rate_limited", state.remainingMs), "");
+  const btnState = paintSendControl(status);
+  if (showCooldownMessage && btnState.disabled) {
+    setShareStatus(shareStatusMessage("rate_limited", btnState.remainingMs), "");
     return;
   }
-  if (!state.disabled) {
+  if (!btnState.disabled) {
     showCooldownMessage = false;
     if (status.autoShare && status.lastShareAt) {
       setShareStatus(
@@ -1446,9 +1684,9 @@ function applyShareStatus(status) {
   const stop = document.getElementById("stopShare");
   if (!status || !stop) return;
   stop.hidden = !status.autoShare;
-  const state = paintSendControl(status);
-  if (state.disabled && showCooldownMessage) {
-    setShareStatus(shareStatusMessage("rate_limited", state.remainingMs), "");
+  const btnState = paintSendControl(status);
+  if (btnState.disabled && showCooldownMessage) {
+    setShareStatus(shareStatusMessage("rate_limited", btnState.remainingMs), "");
   } else if (status.autoShare && status.lastShareAt) {
     setShareStatus(
       "Daily sharing is on. Last sent " + new Date(status.lastShareAt).toLocaleString() + ".",
@@ -1551,11 +1789,24 @@ document.getElementById("stopShare").addEventListener("click", async () => {
 
 document.getElementById("refresh").addEventListener("click", () => refresh(false));
 
+// Redraw the usage chart when its width changes, so bars fill the card.
+let lastChartWidth = 0;
+new ResizeObserver((entries) => {
+  const w = Math.round(entries[0].contentRect.width);
+  if (!state.stats || w === lastChartWidth) return;
+  lastChartWidth = w;
+  renderChart();
+}).observe(document.getElementById("chart"));
+
+new ResizeObserver(() => {
+  syncStudioHeight();
+}).observe(document.getElementById("interactiveStudio"));
+
 wireSeg("rangeSeg", "range", "range", false);
 wireSeg("metricSeg", "metric", "metric", false);
 wireSeg("studioTabs", "screen", "studioScreen", true);
 wireSeg("simSeg", "sim", "simPreset", true);
-wireSeg("ecoFocusSeg", "focus", "ecoFocus", false);
+wireSimMenu();
 
 document.getElementById("dropBurstBtn").addEventListener("click", () => {
   if (!physicsEngine) return;
@@ -1563,7 +1814,7 @@ document.getElementById("dropBurstBtn").addEventListener("click", () => {
   const burst = [];
   for (let i = 0; i < 8; i++) {
     const bot = bots[i % bots.length];
-    burst.push(createBotPhysicsBody(140 + Math.random() * 300, -15 - i * 25, bot));
+    burst.push(createBotPhysicsBody(120 + Math.random() * 340, -16 - i * 32, bot));
   }
   Matter.Composite.add(physicsEngine.world, burst);
 });

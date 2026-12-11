@@ -104,21 +104,21 @@ for (const target of browserTargets()) {
     // testing the dashboard and popup
     test("dashboard and popup expose tokens, prompts, and sharing", async () => {
       const dashboard = await openExtensionPage("dashboard.html");
-      await expect(dashboard.getByText("estimated tokens in prompts and replies")).toBeVisible();
-      await expect(dashboard.getByText("detected prompts").first()).toBeVisible();
-      await expect(dashboard.getByText("Tokens in prompts")).toBeVisible();
-      await expect(dashboard.getByText("Tokens in replies")).toBeVisible();
+      await expect(dashboard.getByText("estimated tokens", { exact: true })).toBeVisible();
+      await expect(dashboard.getByText("detected prompts", { exact: true })).toBeVisible();
+      await expect(dashboard.getByText("in prompts", { exact: true })).toBeVisible();
+      await expect(dashboard.getByText("in replies", { exact: true })).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "Tokens", exact: true })).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "Prompts", exact: true })).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "Typical text prompt", exact: true })).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "US-average grid carbon", exact: true })).toBeVisible();
+      await expect(dashboard.getByRole("button", { name: "Heavier prompt", exact: true })).toBeVisible();
       await expect(dashboard.getByRole("button", { name: "Send my stats" })).toBeVisible();
       await expect(dashboard.locator("#leadWh")).toBeVisible();
       await expect(dashboard.locator("#leadWater")).toBeVisible();
       await expect(dashboard.locator("#leadCo2")).toBeVisible();
-      await expect(dashboard.getByRole("button", { name: "Electricity" })).toBeVisible();
-      await expect(dashboard.getByRole("button", { name: "Water" })).toBeVisible();
-      await expect(dashboard.getByRole("button", { name: "CO₂", exact: true })).toBeVisible();
-      await dashboard.getByRole("button", { name: "Prompts", exact: true }).click();
-      await expect(dashboard.getByRole("button", { name: "Prompts", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await dashboard.getByRole("button", { name: "Tokens", exact: true }).click();
+      await expect(dashboard.getByRole("button", { name: "Tokens", exact: true })).toHaveAttribute("aria-pressed", "true");
       await dashboard.close();
 
       const popup = await openExtensionPage("popup.html");
@@ -184,8 +184,8 @@ for (const target of browserTargets()) {
 
       const total = dashboardTotals(recorded);
       const dashboard = await openExtensionPage("dashboard.html");
-      await expect(dashboard.locator("#prompts")).toHaveText(String(total.prompts));
-      await expect(dashboard.locator("#tokTotal")).toHaveText(fmtTokens(total.tokens));
+      await expect(dashboard.locator("#promptTotal")).toHaveText(String(total.prompts));
+      await expect(dashboard.locator("#share")).toHaveText(fmtTokens(total.tokens));
       await dashboard.close();
     });
 

@@ -186,7 +186,7 @@ Maintainer docs, in `ai-tracker/`:
 - [docs/runbook.md](ai-tracker/docs/runbook.md) — a chatbot stopped counting
 - [docs/backend.md](ai-tracker/docs/backend.md) — Cloud Function checks, deploy, cost
 - [docs/privacy.md](ai-tracker/docs/privacy.md) — what is stored and what is never sent
-- [HANDOFF.md](ai-tracker/HANDOFF.md) — limitations and open questions
+- [docs/known-issues.md](ai-tracker/docs/known-issues.md) — limitations and open questions
 
 ### Project layout
 

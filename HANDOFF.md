@@ -2,6 +2,28 @@
 
 This file covers how to release a new Firefox and Chrome version of the extension, how to install the signed build, where the database lives, and where the dashboard lives.
 
+## Before you start: setting up a Mac
+
+On a new Mac, install the following:
+
+1. **Git**, to clone the repo. Run `xcode-select --install` in Terminal. It installs Apple's Command Line Tools, which include git. If you download the project as a zip instead, skip this step.
+2. **Node.js 22 or later**, which includes npm. Install it in one of these ways:
+   - The LTS installer from https://nodejs.org (simplest).
+   - Homebrew: `brew install node@22`.
+   - nvm: `nvm install 22`.
+3. **A browser to load the extension in**: Chrome, Edge or Firefox.
+
+Check the install with `node -v`. It should print `v22` or higher.
+
+Everything else (WXT, TypeScript, d3 and so on) is installed by `npm install` in the `ai-tracker/` folder.
+
+Optional:
+
+- **Browser tests (`npm run test:e2e`).** Chrome and Firefox must be installed, plus Edge if you want it tested too. You may also need to run `npx playwright install` once.
+- **Firebase CLI (`npm install -g firebase-tools`).** Only needed to deploy the `functions/` backend, not to build the extension.
+
+You don't need Python or the full Xcode app.
+
 ## 1. Build the Firefox package
 
 From the `ai-tracker/` folder:

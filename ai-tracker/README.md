@@ -6,7 +6,7 @@ message body characters divided by 4. An optional share posts the totals to a
 Cloud Function, which stores them only for campus-network clients.
 
 Participant-facing install and privacy notes are in the [repository README](../README.md).
-Maintainer notes are in [HANDOFF.md](HANDOFF.md).
+Maintainer notes are in [HANDOFF.md](../HANDOFF.md).
 
 ## What is measured
 

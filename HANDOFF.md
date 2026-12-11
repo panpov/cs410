@@ -45,7 +45,7 @@ From the `ai-tracker/` folder:
 
 ```bash
 npm install
-npm run zip:chrome
+npm run zip
 ```
 
 ## 4. Database (Firebase Realtime Database)

@@ -7,6 +7,42 @@ import { createClaudeRpcSession, extractPromptInputBytes, isPerformAction, isStr
 import { extractLatestAssistant, extractPromptInput, extractReply, extractReplyBytes, geminiFrameDebug, readGeminiChannel, takeStreamText, utf8Length } from "@/utils/reply-text.js";
 import { bodyShape, debugEnabled } from "@/utils/wire-shape.js";
 import { textFromWire } from "@/utils/wire-text.js";
+import { PROMPT_DEDUPE_MS } from "@/utils/meter-account.js";
+
+// A reply shorter than this is not an unrecognized reply. Heartbeats and
+// status frames fall under it.
+const UNRECOGNIZED_MIN_BYTES = 80;
+// Bodies kept while a stream is read. Older text is dropped, not stored.
+const STREAM_TEXT_CAP = 2_000_000;
+const STREAM_TEXT_KEEP = 1_000_000;
+
+function isGeminiGenerate(url) {
+  return /processsession|streamgenerate|generatecontent/i.test(url || "");
+}
+
+function meterFields(extra) {
+  return {
+    receivedBody: 0,
+    hasContentLength: false,
+    wsSent: 0,
+    wsReceived: 0,
+    promptInTextBytes: 0,
+    promptOutTextBytes: 0,
+    ...extra,
+  };
+}
+
+// True only when Content-Length is present and greater than zero.
+// A throw from an opaque header is treated as "no length".
+function declaredLength(read) {
+  let contentLength = NaN;
+  try {
+    contentLength = parseInt(read() || "", 10);
+  } catch {
+    contentLength = NaN;
+  }
+  return Number.isFinite(contentLength) && contentLength > 0;
+}
 
 const MATCHES = [
   "*://chatgpt.com/*",
@@ -64,17 +100,9 @@ export default defineContentScript({
     function noteUnrecognized(byteSize) {
       if (bot !== "claude" && bot !== "gemini") return;
       if (!awaitingAssistant || unrecognizedSent || assistantReported) return;
-      if (!byteSize || byteSize < 80) return;
+      if (!byteSize || byteSize < UNRECOGNIZED_MIN_BYTES) return;
       unrecognizedSent = true;
-      report({
-        receivedBody: 0,
-        hasContentLength: true,
-        wsSent: 0,
-        wsReceived: 0,
-        promptInTextBytes: 0,
-        promptOutTextBytes: 0,
-        unrecognizedReply: 1,
-      });
+      report(meterFields({ hasContentLength: true, unrecognizedReply: 1 }));
     }
 
     function notePrompt(bytes) {
@@ -92,14 +120,7 @@ export default defineContentScript({
       assistantReported = 0;
       unrecognizedSent = false;
       awaitingAssistant = true;
-      report({
-        receivedBody: 0,
-        hasContentLength: true,
-        wsSent: 0,
-        wsReceived: 0,
-        promptInTextBytes: bytes,
-        promptOutTextBytes: 0,
-      });
+      report(meterFields({ hasContentLength: true, promptInTextBytes: bytes }));
     }
 
     function noteAssistantText(next) {
@@ -107,15 +128,7 @@ export default defineContentScript({
       if (!awaitingAssistant || !next) return;
       if (unrecognizedSent) {
         unrecognizedSent = false;
-        report({
-          receivedBody: 0,
-          hasContentLength: true,
-          wsSent: 0,
-          wsReceived: 0,
-          promptInTextBytes: 0,
-          promptOutTextBytes: 0,
-          unrecognizedReply: -1,
-        });
+        report(meterFields({ hasContentLength: true, unrecognizedReply: -1 }));
       }
       let branch = "ignore";
       if (!assistantText || next.startsWith(assistantText)) {
@@ -135,14 +148,7 @@ export default defineContentScript({
       const delta = total - assistantReported;
       if (delta <= 0) return;
       assistantReported = total;
-      report({
-        receivedBody: 0,
-        hasContentLength: true,
-        wsSent: 0,
-        wsReceived: 0,
-        promptInTextBytes: 0,
-        promptOutTextBytes: delta,
-      });
+      report(meterFields({ hasContentLength: true, promptOutTextBytes: delta }));
     }
 
     function noteAssistantBytes(total) {
@@ -150,39 +156,16 @@ export default defineContentScript({
       if (!Number.isFinite(total) || total <= assistantReported) return;
       if (unrecognizedSent) {
         unrecognizedSent = false;
-        report({
-          receivedBody: 0,
-          hasContentLength: true,
-          wsSent: 0,
-          wsReceived: 0,
-          promptInTextBytes: 0,
-          promptOutTextBytes: 0,
-          unrecognizedReply: -1,
-        });
+        report(meterFields({ hasContentLength: true, unrecognizedReply: -1 }));
       }
       const delta = total - assistantReported;
       assistantReported = total;
-      report({
-        receivedBody: 0,
-        hasContentLength: true,
-        wsSent: 0,
-        wsReceived: 0,
-        promptInTextBytes: 0,
-        promptOutTextBytes: delta,
-      });
+      report(meterFields({ hasContentLength: true, promptOutTextBytes: delta }));
     }
 
     function noteUnparsed() {
       if (bot !== "claude") return;
-      report({
-        receivedBody: 0,
-        hasContentLength: true,
-        wsSent: 0,
-        wsReceived: 0,
-        promptInTextBytes: 0,
-        promptOutTextBytes: 0,
-        unparsedPrompt: 1,
-      });
+      report(meterFields({ hasContentLength: true, unparsedPrompt: 1 }));
     }
 
     const rpcSession = createClaudeRpcSession({
@@ -259,7 +242,7 @@ export default defineContentScript({
       }
       if (!extracted.text || !countsAsPrompt(bot, url, method, extracted.recognized)) return;
       const now = Date.now();
-      if (extracted.text === recentPrompt.key && now - recentPrompt.at < 1500) return;
+      if (extracted.text === recentPrompt.key && now - recentPrompt.at < PROMPT_DEDUPE_MS) return;
       recentPrompt = { key: extracted.text, at: now };
       if (bot === "claude") {
         turnSource = "completion";
@@ -279,14 +262,14 @@ export default defineContentScript({
       if (!countsAsPrompt(bot, url, method, true)) return;
       const key = "b:" + promptFingerprint(raw);
       const now = Date.now();
-      if (key === recentPrompt.key && now - recentPrompt.at < 1500) return;
+      if (key === recentPrompt.key && now - recentPrompt.at < PROMPT_DEDUPE_MS) return;
       if (rpcTurnMissed({
         source: turnSource,
         awaiting: awaitingAssistant,
         reported: assistantReported,
         marked: unrecognizedSent,
       })) {
-        noteUnrecognized(Math.max(rpcSession.observedBytes(), 80));
+        noteUnrecognized(Math.max(rpcSession.observedBytes(), UNRECOGNIZED_MIN_BYTES));
       }
       recentPrompt = { key, at: now };
       turnSource = "rpc";
@@ -297,7 +280,7 @@ export default defineContentScript({
 
     function takeGeminiReply(xhr) {
       const url = (xhr.__aiMeter && xhr.__aiMeter.url) || "";
-      if (!/processsession|streamgenerate|generatecontent/i.test(url)) return;
+      if (!isGeminiGenerate(url)) return;
       let text = "";
       try {
         text = xhr.responseText || "";
@@ -431,14 +414,8 @@ export default defineContentScript({
         } catch {
           /* a timeline clone must not break the page */
         }
-        let contentLength = NaN;
-        try {
-          contentLength = parseInt(response.headers.get("content-length") || "", 10);
-        } catch {
-          /* opaque headers */
-        }
-        const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
-        const mayReply = looksLikePrompt(bot, url, method) || conversationDetail(url) || /processsession|streamgenerate|generatecontent/i.test(url);
+        const hasContentLength = declaredLength(() => response.headers.get("content-length"));
+        const mayReply = looksLikePrompt(bot, url, method) || conversationDetail(url) || isGeminiGenerate(url);
         let copy = null;
         if (response.body && (!hasContentLength || mayReply)) {
           try {
@@ -481,7 +458,7 @@ export default defineContentScript({
       }
       const reader = rpcCopy.body.getReader();
       let stored = 0;
-      const cap = 2_000_000;
+      const cap = STREAM_TEXT_CAP;
       const pump = () => reader.read().then(({ done, value }) => {
         if (done) return tracker.finish().then(logDebugLines);
         if (value && stored < cap) {
@@ -532,31 +509,18 @@ export default defineContentScript({
         rpcLog = debugClaudeRpcRequest({ url, contentType: requestType || "", body: preview.raw }).then(logDebugLines).catch(() => {});
       }
 
-      let contentLength = NaN;
-      try {
-        contentLength = parseInt(response.headers.get("content-length") || "", 10);
-      } catch {
-        /* opaque headers */
-      }
-      const hasContentLength = Number.isFinite(contentLength) && contentLength > 0;
+      const hasContentLength = declaredLength(() => response.headers.get("content-length"));
       const rpc = bot === "claude" && isClaudeRpc(url);
       const isPrompt = !rpc && countsAsPrompt(bot, url, method, recognized);
       const detail = conversationDetail(url);
-      const geminiStream = /processsession|streamgenerate|generatecontent/i.test(url);
+      const geminiStream = isGeminiGenerate(url);
       const wantText = isPrompt || detail || geminiStream;
       // Files that already declared a size are counted from Content-Length.
       // Read the body when the size is missing, or when the bytes are a turn.
       if (!copy || (hasContentLength && !wantText)) return rpcLog;
       readStream(copy.body, wantText, (chunkBytes) => {
         if (hasContentLength || !chunkBytes) return;
-        report({
-          receivedBody: chunkBytes,
-          hasContentLength: false,
-          wsSent: 0,
-          wsReceived: 0,
-          promptInTextBytes: 0,
-          promptOutTextBytes: 0,
-        });
+        report(meterFields({ receivedBody: chunkBytes }));
       }).then(({ text, bytes }) => {
         let type = "";
         try {
@@ -579,7 +543,7 @@ export default defineContentScript({
       if (reply.recognized && reply.text) return reply.text;
       const channel = readGeminiChannel(text).text;
       if (channel) return channel;
-      if (bytes && /processsession|streamgenerate|generatecontent/i.test(url)) return extractReplyBytes(bytes);
+      if (bytes && isGeminiGenerate(url)) return extractReplyBytes(bytes);
       return "";
     }
 
@@ -588,7 +552,7 @@ export default defineContentScript({
       const chunks = [];
       let size = 0;
       let stored = 0;
-      const cap = 2_000_000;
+      const cap = STREAM_TEXT_CAP;
       function finish() {
         const payload = keepText && chunks.length ? concatBytes(chunks) : null;
         const text = payload ? new TextDecoder().decode(payload) : "";
@@ -628,7 +592,7 @@ export default defineContentScript({
     };
     XMLHttpRequest.prototype.open = function (method, url) {
       this.__aiMeter = { method: String(method || "GET").toUpperCase(), url: absoluteUrl(url) };
-      if (/processsession|streamgenerate|generatecontent/i.test(this.__aiMeter.url)) geminiStreams.add(this);
+      if (isGeminiGenerate(this.__aiMeter.url)) geminiStreams.add(this);
       return nativeOpen.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function (body) {
@@ -681,14 +645,7 @@ export default defineContentScript({
           const delta = total - (this.__aiMeterSeen || 0);
           if (delta <= 0) return;
           this.__aiMeterSeen = total;
-          report({
-            receivedBody: delta,
-            hasContentLength: false,
-            wsSent: 0,
-            wsReceived: 0,
-            promptInTextBytes: 0,
-            promptOutTextBytes: 0,
-          });
+          report(meterFields({ receivedBody: delta }));
         } catch {
           /* headers or body not readable yet */
         }
@@ -706,7 +663,7 @@ export default defineContentScript({
         } catch {
           /* debug must not break the page */
         }
-        if (debugEnabled() && bot === "gemini" && /processsession|streamgenerate|generatecontent/i.test(meta.url || "")) {
+        if (debugEnabled() && bot === "gemini" && isGeminiGenerate(meta.url)) {
           console.info(`[ai-traffic-debug] gemini-total bytes=${assistantReported}`);
         }
       }, { once: true });
@@ -779,31 +736,18 @@ export default defineContentScript({
     }
 
     function finishXhr(xhr, meta) {
-      let headerLen = NaN;
-      try {
-        headerLen = parseInt(xhr.getResponseHeader("content-length") || "", 10);
-      } catch {
-        /* CORS can hide headers */
-      }
-      const hasContentLength = Number.isFinite(headerLen) && headerLen > 0;
+      const hasContentLength = declaredLength(() => xhr.getResponseHeader("content-length"));
       const rpc = bot === "claude" && isClaudeRpc(meta.url || "");
       const isPrompt = !rpc && countsAsPrompt(bot, meta.url, meta.method, extractPromptInput(meta.bodyText || "").recognized);
       const detail = conversationDetail(meta.url);
-      const geminiStream = /processsession|streamgenerate|generatecontent/i.test(meta.url || "");
+      const geminiStream = isGeminiGenerate(meta.url);
       const wantText = isPrompt || detail || geminiStream;
       if (hasContentLength && !wantText) return;
       const type = xhr.responseType || "";
 
       const emit = (byteCount, text, raw) => {
         if (byteCount > 0 && !hasContentLength) {
-          report({
-            receivedBody: byteCount,
-            hasContentLength: false,
-            wsSent: 0,
-            wsReceived: 0,
-            promptInTextBytes: 0,
-            promptOutTextBytes: 0,
-          });
+          report(meterFields({ receivedBody: byteCount }));
         }
         if (!wantText) return;
         const assistant = detail
@@ -901,7 +845,7 @@ export default defineContentScript({
           let text = "";
           if (piece) {
             stream += (stream ? "\n" : "") + piece;
-            if (stream.length > 2_000_000) stream = stream.slice(-1_000_000);
+            if (stream.length > STREAM_TEXT_CAP) stream = stream.slice(-STREAM_TEXT_KEEP);
             text = extractReply(stream).text;
           } else if (info.text) {
             text = extractReply(info.text).text;
@@ -911,14 +855,7 @@ export default defineContentScript({
           if (text) noteAssistantText(text);
           else noteUnrecognized(info.bytes);
           if (!text || !info.bytes) return;
-          report({
-            receivedBody: 0,
-            hasContentLength: true,
-            wsSent: 0,
-            wsReceived: info.bytes,
-            promptInTextBytes: 0,
-            promptOutTextBytes: 0,
-          });
+          report(meterFields({ hasContentLength: true, wsReceived: info.bytes }));
         }).catch(() => {});
       });
     }
@@ -960,7 +897,7 @@ export default defineContentScript({
         const piece = typeof event.data === "string" ? event.data : "";
         if (!piece) return;
         raw += "data: " + piece + "\n";
-        if (raw.length > 2_000_000) raw = raw.slice(-1_000_000);
+        if (raw.length > STREAM_TEXT_CAP) raw = raw.slice(-STREAM_TEXT_KEEP);
         const reply = extractReply(raw);
         debugWire(
           "response",
@@ -973,14 +910,7 @@ export default defineContentScript({
         );
         if (reply.recognized && reply.text) noteAssistantText(reply.text);
         else noteUnrecognized(utf8Length(piece));
-        report({
-          receivedBody: utf8Length(piece),
-          hasContentLength: false,
-          wsSent: 0,
-          wsReceived: 0,
-          promptInTextBytes: 0,
-          promptOutTextBytes: 0,
-        });
+        report(meterFields({ receivedBody: utf8Length(piece) }));
       });
     }
   },

@@ -1,3 +1,6 @@
+// Share payload and cooldown UI. Runs in the background and the dashboard.
+// The body that leaves the browser is tokens, prompts, and impact. No message
+// text and no byte counters.
 import { SHARE_FUNCTION_URL } from './share-config.js';
 import { CHATBOTS, bytesToTokens, ensureShape, impactFor, sumAi } from './stats-lib.js';
 
@@ -6,6 +9,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 // Must match functions/cooldown.js MIN_SUBMIT_INTERVAL_MS.
 export const SHARE_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
+/** @returns {string|null} The configured HTTPS function URL, or null when it is not a Cloud Functions or Cloud Run host. */
 export function functionUrl() {
   const raw = typeof SHARE_FUNCTION_URL === "string" ? SHARE_FUNCTION_URL.trim() : "";
   if (!raw) return null;
@@ -73,6 +77,12 @@ function sharedSeries(map) {
   return out;
 }
 
+/**
+ * @param {object} stats Local stats.
+ * @param {string} installId Random install id.
+ * @param {{version?: string, reason?: string}} [extra]
+ * @returns {object} JSON body for submit. Does not include text, URLs, bytes, or canary counters.
+ */
 export function submissionBody(stats, installId, extra = {}) {
   const s = ensureShape(stats);
   const impact = impactFor(s, "typical");
@@ -93,6 +103,12 @@ const UNCHANGED = new Set(["not_on_network", "rate_limited", "empty_snapshot"]);
 
 // Null means leave installId, autoShare, and lastShareAt untouched.
 // A rejected send must not turn sharing on or move the cooldown clock.
+/**
+ * @param {{ok?: boolean, reason?: string}|null} response Result from postSubmission.
+ * @param {number} now
+ * @param {string} installId
+ * @returns {{installId: string, autoShare: true, lastShareAt: number}|null} Null leaves storage unchanged.
+ */
 export function shareStoragePatch(response, now, installId) {
   if (response && response.ok === false && UNCHANGED.has(response.reason)) return null;
   return {
@@ -105,6 +121,14 @@ export function shareStoragePatch(response, now, installId) {
 // retryAfterSec, when the server sent one, is the deadline. Otherwise the
 // local lastShareAt plus SHARE_MIN_INTERVAL_MS decides. The boundary is open:
 // the button enables once the interval has fully elapsed.
+/**
+ * @param {number|null} lastShareAt
+ * @param {number} now
+ * @param {number} [retryAfterSec] Server value, when present, overrides the local clock.
+ * @param {number} [answeredAt]
+ * @param {number} [interval] Must stay equal to functions/cooldown.js MIN_SUBMIT_INTERVAL_MS.
+ * @returns {{disabled: boolean, remainingMs: number}}
+ */
 export function sendButtonState(lastShareAt, now, retryAfterSec, answeredAt, interval = SHARE_MIN_INTERVAL_MS) {
   let deadline = null;
   if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && typeof answeredAt === "number") {
@@ -116,6 +140,7 @@ export function sendButtonState(lastShareAt, now, retryAfterSec, answeredAt, int
   return { disabled: remainingMs > 0, remainingMs };
 }
 
+/** @param {number} ms @returns {string} `m:ss` remaining. */
 export function formatShareWait(ms) {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const minutes = Math.floor(total / 60);
@@ -123,6 +148,7 @@ export function formatShareWait(ms) {
   return minutes + ":" + String(seconds).padStart(2, "0");
 }
 
+/** @param {string} [reason] @param {number} [remainingMs] @returns {string} Empty when there is nothing to say. */
 export function shareStatusMessage(reason, remainingMs) {
   if (reason === "rate_limited") {
     return "You shared recently. You can send again in " + formatShareWait(remainingMs) + ".";
@@ -131,6 +157,11 @@ export function shareStatusMessage(reason, remainingMs) {
   return "";
 }
 
+/**
+ * @param {{installId?: string}} body
+ * @returns {Promise<object>} Parsed JSON, or `{ok:false, reason}` for 403, 422, and 429.
+ * @throws {Error} On any other HTTP status, including 409. Does not write storage.
+ */
 export async function postSubmission(body) {
   const url = functionUrl();
   if (!url) throw new Error("Sharing is not configured.");

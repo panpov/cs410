@@ -1,3 +1,5 @@
+// Full-page dashboard. Reads stats from the background and can post a share.
+// The share body is built by utils/share.js. Message text never arrives here.
 import * as d3 from 'd3';
 import * as MatterPkg from 'matter-js';
 import * as animePkg from 'animejs';

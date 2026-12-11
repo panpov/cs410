@@ -1,6 +1,7 @@
 // Turn a fetch/XHR body into text. Claude gzips the completion JSON.
 // A normal string is returned unchanged so other chatbots stay as they are.
 
+/** @param {Uint8Array} bytes @returns {boolean} True for a gzip magic header. */
 export function isGzipBytes(bytes) {
   return bytes && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 }
@@ -21,6 +22,10 @@ async function gunzip(bytes) {
   }
 }
 
+/**
+ * @param {string|ArrayBuffer|ArrayBufferView} value
+ * @returns {Promise<string>} The body as text. Gzip is inflated. Any other string is returned unchanged.
+ */
 export async function textFromWire(value) {
   if (typeof value === "string") {
     if (!(value.charCodeAt(0) === 0x1f && value.charCodeAt(1) === 0x8b)) return value;

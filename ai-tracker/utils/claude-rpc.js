@@ -27,14 +27,17 @@ function pathOf(url) {
   }
 }
 
+/** @param {string} url @returns {boolean} True for ConversationService/PerformAction. The path has a dot before ConversationService. */
 export function isPerformAction(url) {
   return /conversationservice\/performaction\/?$/.test(pathOf(url));
 }
 
+/** @param {string} url @returns {boolean} */
 export function isStreamTimeline(url) {
   return /conversationservice\/streamtimeline\/?$/.test(pathOf(url));
 }
 
+/** @param {Uint8Array} bytes Raw PerformAction body. @returns {string} Hash used only to suppress a duplicate send. Not the text. */
 export function promptFingerprint(bytes) {
   let hash = 2166136261;
   const view = bytes || [];
@@ -148,6 +151,7 @@ function otherFields(fields, skip) {
   return out;
 }
 
+/** @param {Uint8Array} bytes @param {string} dotted @param {Set<string>} schema @returns {number} Length of that field, or 0. */
 export function fieldByteLength(bytes, dotted, schema) {
   const messages = schema === "prompt" ? PROMPT_MESSAGES : TIMELINE_MESSAGES;
   const root = readMessage(bytes, "", messages);
@@ -180,6 +184,10 @@ function promptFields(bytes) {
   };
 }
 
+/**
+ * @param {Uint8Array} bytes Raw PerformAction body. Not decoded as text.
+ * @returns {{recognized: boolean, bytes: number, parsed: boolean}} Field 2.3 length. No text and no ids.
+ */
 export function extractPromptInputBytes(bytes) {
   const read = promptFields(bytes instanceof Uint8Array ? bytes : asBytes(bytes));
   if (!read.parsed) return { recognized: false, bytes: 0, parsed: false };
@@ -240,6 +248,11 @@ function remember(map, key, value) {
   map.set(key, value);
 }
 
+/**
+ * @param {{onTotal?: (total: number) => void}} [hooks] onTotal receives the cumulative assistant byte count for this turn.
+ * @returns {object} push, finish, beginTurn, setSource, assistantBytes, observedBytes, debugLines, reported.
+ * debugLines is empty unless window.__aiTrafficDebug is true.
+ */
 export function createClaudeRpcSession(hooks = {}) {
   const messages = new Map();
   const groups = new Map();

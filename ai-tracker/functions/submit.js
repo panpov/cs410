@@ -1,3 +1,5 @@
+// HTTPS handler for one share. Checks run in the order documented in
+// docs/backend.md. The IP is used for the allow list and then dropped.
 import { commitSubmission, isEmptySnapshot } from "./cooldown.js";
 import { ALLOWED_CIDRS, DEBUG_ECHO_IP, addressAllowed, clientAddress } from "./network.js";
 import { MAX_BODY_BYTES, validateSubmission } from "./validate.js";
@@ -26,6 +28,12 @@ function respond(res, status, body, echo) {
 
 // deps.transact(installId, update) runs one Realtime Database transaction.
 // deps.debugEcho overrides the temporary flag in tests only.
+/**
+ * @param {object} req HTTP request. `rawBody` wins over `body` when both are set.
+ * @param {object} res Express-style response.
+ * @param {{transact?: Function, now?: Function, debugEcho?: boolean, cidrs?: string[]}} [deps]
+ * @returns {Promise<void>} Writes the status on `res`. No side effect besides the transaction.
+ */
 export async function handleSubmit(req, res, deps = {}) {
   const debugEcho = deps.debugEcho ?? DEBUG_ECHO_IP;
   const cidrs = deps.cidrs ?? ALLOWED_CIDRS;

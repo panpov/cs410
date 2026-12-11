@@ -1,3 +1,5 @@
+// Toolbar popup. Asks the background for stats and renders tokens and impact.
+// It does not see message text and it does not post a share.
 import * as d3 from 'd3';
 import 'd3-transition';
 import {

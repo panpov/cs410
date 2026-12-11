@@ -1,5 +1,8 @@
 // Pull user/assistant text out of chatbot request and response bodies.
+// Runs in the page meter and, for the webRequest fallback, in the background.
 // Callers keep the text only long enough to measure it. Nothing here is stored.
+// Shapes are reverse-engineered. See docs/wire-formats.md. They break when a
+// chatbot changes its format.
 
 const encoder = new TextEncoder();
 
@@ -412,6 +415,7 @@ function takeStreamText(raw) {
   return "";
 }
 
+/** @param {string} raw Response text. @returns {{text: string, recognized: boolean}} The reply only. Callers measure it and drop it. */
 function extractReply(raw) {
   const gpt = chatgptReplyText(raw);
   if (gpt) return { text: gpt, recognized: true };
@@ -1051,6 +1055,7 @@ function geminiFrameDebug(raw) {
   return lines;
 }
 
+/** @param {string} bodyText Request body. @returns {{text?: string, bytes: number, recognized: boolean}} Byte length of the user text, not the wrapper. */
 function extractPromptInput(bodyText) {
   if (!bodyText || typeof bodyText !== "string") return { bytes: 0, recognized: false, text: "" };
   const geminiText = geminiPromptText(bodyText);
@@ -1085,6 +1090,9 @@ function extractReplyBytes(bytes) {
   return best;
 }
 
+// Public surface. extractPromptInput and extractReply return text so the
+// caller can measure it. They do not store it. geminiFrameDebug and
+// debugProtoLeafIndex are debug-only and omit leaf text.
 export {
   utf8Length,
   extractReply,

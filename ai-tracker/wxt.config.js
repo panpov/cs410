@@ -14,7 +14,7 @@ const functionHost = new URL(SHARE_FUNCTION_URL).origin + "/*";
 export default defineConfig({
   manifest: {
     name: "AI Chatbot Consumption Tracker",
-    version: "1.0",
+    version: "1.5.0",
     description: "Tracks how much you use AI chatbots, prompt totals, token counts, and environmental impact estimates.",
     permissions: [
       "storage",
@@ -29,7 +29,7 @@ export default defineConfig({
     action: {},
     browser_specific_settings: {
       gecko: {
-        id: "ai-traffic-tracker@campus.edu",
+        id: "ai-tracker@campus.edu",
         strict_min_version: "128.0",
         // Sharing is opt-in. Firefox shows its own consent prompt for this
         // optional category before the extension can upload the totals.

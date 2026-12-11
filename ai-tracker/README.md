@@ -91,4 +91,4 @@ text. See [docs/runbook.md](docs/runbook.md).
 - [docs/runbook.md](docs/runbook.md)
 - [docs/backend.md](docs/backend.md)
 - [docs/privacy.md](docs/privacy.md)
-- [HANDOFF.md](HANDOFF.md)
+- [docs/known-issues.md](docs/known-issues.md)

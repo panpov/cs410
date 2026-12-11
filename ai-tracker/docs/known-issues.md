@@ -1,8 +1,8 @@
-# Handoff
+# Known issues and open questions
 
 The extension and the `submit` function are in production. Counting behavior
 is pinned by `tests/unit`, `tests/wire`, `tests/share`, and `tests/functions`.
-Read [docs/wire-formats.md](docs/wire-formats.md) before editing a parser.
+Read [wire-formats.md](wire-formats.md) before editing a parser.
 
 ## Known limitations
 

@@ -70,7 +70,8 @@ light and dark mode.
 The extension is not in the Chrome Web Store or Firefox Add-ons yet. During the pilot it is shared
 as a packaged download:
 
-**Download:** `<download link — to be added>`
+**Download:** 
+[`Google Drive link`](https://drive.google.com/drive/u/0/folders/1oPActHT4i0VnEP136-fB4nVcOJULSCIE)
 
 **Chrome or Edge**
 
@@ -79,14 +80,12 @@ as a packaged download:
 3. Click **Load unpacked** and select the unzipped folder.
 4. Pin the extension from the puzzle-piece menu.
 
-**Firefox (version 128 or later)**
+**Firefox**
 
-1. Go to `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on…** and select the downloaded `…-firefox.zip`.
+1. Go to `about:addons`.
+2. Click **Install Add-on from File...** and select the downloaded `ai-tracker...xpi`.
 3. Open the toolbar popup. If it asks for website access, click **Grant access**.
-
-Firefox removes temporary add-ons when it restarts, so you will need to load it again after a
-restart until a signed version is available.
+4. Pin the extension from the puzzle-piece menu.
 
 **After installing (any browser):** reload any ChatGPT, Gemini or Claude tabs you already have
 open, so the extension can measure them from the start.

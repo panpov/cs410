@@ -898,17 +898,17 @@ function renderTokenPhysics(stats, forceRebuild = false) {
     </div>
     <div class="book-card">
       <h3>The Great Gatsby (~64k tok)</h3>
-      <div class="sub">${(totalTokens / 64000).toFixed(2)}× of F. Scott Fitzgerald's novel</div>
+      <div class="sub">${gatsbyPct.toFixed(1)}% of F. Scott Fitzgerald's novel</div>
       <div class="book-progress"><div style="width:${gatsbyPct}%"></div></div>
     </div>
     <div class="book-card">
       <h3>The Lord of the Rings Trilogy (~600k tok)</h3>
-      <div class="sub">${lotrPct.toFixed(1)}% of Tolkien's complete 3-volume epic</div>
+      <div class="sub">${lotrPct.toFixed(1)}% of J.R.R. Tolkien's complete 3-volume epic</div>
       <div class="book-progress"><div style="width:${lotrPct}%"></div></div>
     </div>
     <div class="book-card">
       <h3>Harry Potter Complete 7-Book Series (~1.45M tok)</h3>
-      <div class="sub">${hpSeriesPct.toFixed(1)}% of the entire 7-volume collection</div>
+      <div class="sub">${hpSeriesPct.toFixed(1)}% of J.K. Rowling's entire 7-volume collection</div>
       <div class="book-progress"><div style="width:${hpSeriesPct}%"></div></div>
     </div>
   `;

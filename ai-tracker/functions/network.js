@@ -1,4 +1,4 @@
-// Campus gate. The proxy appends the real client address, so only the last
+// Campus gate for the Cloud Function. The proxy appends the real client address, so only the last
 // X-Forwarded-For entry is trusted. Earlier entries are caller-controlled.
 export const ALLOWED_CIDRS = ["150.209.0.0/16"];
 
@@ -6,6 +6,7 @@ export const ALLOWED_CIDRS = ["150.209.0.0/16"];
 // off campus. The seen address is added to the HTTP response and is never logged.
 export const DEBUG_ECHO_IP = false;
 
+/** @param {string} ip @returns {number|null} Unsigned IPv4, or null when the text is not a dotted address. */
 export function ipv4ToInt(ip) {
   if (typeof ip !== "string") return null;
   const parts = ip.split(".");
@@ -21,6 +22,7 @@ export function ipv4ToInt(ip) {
   return value >>> 0;
 }
 
+/** @param {string} ip @param {string} cidr @returns {boolean} */
 export function cidrContains(ip, cidr) {
   if (typeof cidr !== "string") return false;
   const slash = cidr.indexOf("/");
@@ -36,6 +38,7 @@ export function cidrContains(ip, cidr) {
 
 // Last hop only. IPv6, blanks, and anything that is not a dotted IPv4 address
 // are rejected by returning null.
+/** @param {string} header X-Forwarded-For. @returns {string|null} The last IPv4 hop. */
 export function clientAddress(header) {
   if (typeof header !== "string") return null;
   const parts = header.split(",").map((part) => part.trim()).filter(Boolean);
@@ -46,6 +49,7 @@ export function clientAddress(header) {
   return last;
 }
 
+/** @param {string} ip @param {string[]} [cidrs] @returns {boolean} */
 export function addressAllowed(ip, cidrs = ALLOWED_CIDRS) {
   if (ipv4ToInt(ip) == null) return false;
   return cidrs.some((cidr) => cidrContains(ip, cidr));

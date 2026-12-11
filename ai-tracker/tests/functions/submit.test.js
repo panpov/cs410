@@ -314,4 +314,36 @@ describe("submit cooldown", () => {
     expect(res.body).toEqual({ error: "empty_snapshot" });
     expect(writes).toEqual([]);
   });
+
+  it("rejects a non-POST before reading the body", async () => {
+    const { res, writes } = await call(payload(), CAMPUS, { method: "GET" });
+    expect(res.statusCode).toBe(405);
+    expect(res.body).toEqual({ error: "method_not_allowed" });
+    expect(writes).toEqual([]);
+  });
+
+  it("rejects a body that is not JSON", async () => {
+    const { res, writes } = await call(payload(), CAMPUS, { rawBody: "{" });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: "bad_payload" });
+    expect(writes).toEqual([]);
+  });
+
+  it("returns 500 when the transaction does not commit", async () => {
+    const thrown = await call(payload(), CAMPUS, {
+      transact: async () => {
+        throw new Error("write_failed");
+      },
+    });
+    expect(thrown.res.statusCode).toBe(500);
+    expect(thrown.res.body).toEqual({ error: "write_failed" });
+    expect(thrown.writes).toEqual([]);
+
+    const aborted = await call(payload(), CAMPUS, {
+      transact: async () => ({ committed: false }),
+    });
+    expect(aborted.res.statusCode).toBe(500);
+    expect(aborted.res.body).toEqual({ error: "write_failed" });
+    expect(aborted.writes).toEqual([]);
+  });
 });

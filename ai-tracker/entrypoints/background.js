@@ -1,4 +1,6 @@
-// entrypoints/background.js
+// Extension background. Stores totals, counts a prompt from webRequest when the
+// page meter did not, and posts shares. Message text from a fallback is
+// measured and dropped. Nothing here is logged.
 import {
   CHATBOTS,
   emptyStats,
@@ -18,8 +20,13 @@ import {
   postSubmission,
   shareStoragePatch,
 } from '@/utils/share.js';
-import { applyMeterUpdate, createPromptSync } from '@/utils/meter-account.js';
+import { PROMPT_DEDUPE_MS, applyMeterUpdate, createPromptSync } from '@/utils/meter-account.js';
 import { createInstallGate } from '@/utils/install-reset.js';
+
+// How long webRequest waits for the page meter to count the same send.
+const PROMPT_FALLBACK_MS = 3000;
+// webRequest raw bodies above this are ignored. The page meter still sees them.
+const REQUEST_BODY_CAP = 2_000_000;
 
 export default defineBackground({
   type: 'module',
@@ -197,7 +204,7 @@ export default defineBackground({
       for (const part of requestBody.raw) {
         if (!part.bytes) continue;
         size += part.bytes.byteLength;
-        if (size > 2_000_000) return null;
+        if (size > REQUEST_BODY_CAP) return null;
         parts.push(new Uint8Array(part.bytes));
       }
       if (!parts.length) return null;
@@ -216,7 +223,7 @@ export default defineBackground({
       const key = `${details.tabId}:${bot}`;
       const now = Date.now();
       const previous = recentPrompt.get(key);
-      if (previous && previous.dedupe === dedupe && now - previous.at < 1500) return;
+      if (previous && previous.dedupe === dedupe && now - previous.at < PROMPT_DEDUPE_MS) return;
       recentPrompt.set(key, { dedupe, at: now });
       let timer = null;
       const keep = promptSync.onRequest(details.tabId, bot, details.requestId, () => clearTimeout(timer));
@@ -228,7 +235,7 @@ export default defineBackground({
           recordPromptIO(stats, bot, bytes, 0);
           scheduleSave();
         });
-      }, 3000);
+      }, PROMPT_FALLBACK_MS);
     }
 
     function schedulePromptFallback(details, bot, bodyText) {
@@ -264,7 +271,7 @@ export default defineBackground({
       for (const part of requestBody.raw) {
         if (!part.bytes) continue;
         size += part.bytes.byteLength;
-        if (size > 2_000_000) return "";
+        if (size > REQUEST_BODY_CAP) return "";
         parts.push(new TextDecoder().decode(part.bytes));
       }
       return parts.join("");

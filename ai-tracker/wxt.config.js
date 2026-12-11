@@ -1,3 +1,6 @@
+// Manifest source for the Chrome, Edge, and Firefox builds. Do not add a
+// hand-written manifest.json. The gecko id is required for a signed Firefox
+// install and for the data-collection permission. Do not remove it.
 // wxt.config.js
 import { defineConfig } from 'wxt';
 import { SHARE_FUNCTION_URL } from './utils/share-config.js';

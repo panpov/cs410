@@ -79,6 +79,7 @@ function shapeValue(value, depth) {
   return "other";
 }
 
+/** @param {unknown} value @returns {string} A shape such as `prompt:str(24)`. Never includes the characters. */
 export function bodyShape(value) {
   let full = "none";
   try {
@@ -90,6 +91,7 @@ export function bodyShape(value) {
 }
 
 // In-memory only. Callers must check the flag; this never reads or writes storage.
+/** @returns {boolean} True only when the page set window.__aiTrafficDebug. */
 export function debugEnabled() {
   return globalThis.__aiTrafficDebug === true;
 }

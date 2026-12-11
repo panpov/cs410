@@ -106,6 +106,10 @@ function copySeries(value, limit, pattern) {
 }
 
 // Returns a newly built record, or null. The input object is never copied wholesale.
+/**
+ * @param {object} input Parsed JSON.
+ * @returns {object|null} A copy of the allowed fields, or null when any check fails.
+ */
 export function validateSubmission(input) {
   if (!exactKeys(input, TOP_LEVEL)) return null;
   const sentAt = copyCount(input.sentAt, MAX_TIMESTAMP_MS);

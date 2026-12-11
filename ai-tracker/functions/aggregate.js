@@ -1,3 +1,6 @@
+// Rebuilds /public/campusAggregate from /submissions. Runs in us-central1
+// because the Realtime Database is there. Copies counts only. A note or
+// message field on a submission is not copied.
 import { onValueWritten } from "firebase-functions/v2/database";
 import { initializeApp, getApps } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
@@ -88,6 +91,10 @@ function pruneMap(map, keep) {
   }
 }
 
+/**
+ * @param {{ref: (path: string) => {once: Function, set: Function}}} [db]
+ * @returns {Promise<object>} The aggregate that was written to /public/campusAggregate.
+ */
 export async function rebuildAggregateNow(db = dbInstance()) {
   const snap = await db.ref("/submissions").once("value");
   const records = snap.val() || {};

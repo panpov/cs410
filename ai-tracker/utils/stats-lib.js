@@ -1,3 +1,6 @@
+// Shared stats, prompt URL checks, and impact math. No I/O. Imported by the
+// background, the popup, the dashboard, the page meter, and the share payload.
+// URL checks are reverse-engineered and documented in docs/wire-formats.md.
 const CHATBOTS = {
   chatgpt: ["chatgpt.com", "chat.openai.com"],
   // The logged-in web app sends the turn to geminiweb-pa, not gemini.google.com.
@@ -87,6 +90,7 @@ function emptyPeriod() {
   return { ai: emptyAi(), nonAi: { bytes: 0, bytesIn: 0, requests: 0 } };
 }
 
+/** @returns {object} A new stats record. `since` is the time this object was created. */
 function emptyStats() {
   return { since: Date.now(), ai: emptyAi(), nonAi: { bytes: 0, requests: 0 }, days: {}, hours: {} };
 }
@@ -103,6 +107,7 @@ function ensureBot(bucket) {
   return bucket;
 }
 
+/** @param {object|null} stats Mutated. @returns {object} The same object, with missing counters set to 0. */
 function ensureShape(stats) {
   if (!stats) return emptyStats();
   if (!stats.ai) stats.ai = emptyAi();
@@ -153,6 +158,7 @@ function isPromptSideChannel(url) {
   return /\/(prepare|init|chat-requirements)\/?$/.test(path);
 }
 
+/** @param {string|null} bot @param {string} url @param {string} method @returns {boolean} True for a known send URL. Does not look at the body. */
 function looksLikePrompt(bot, url, method) {
   const m = (method || "GET").toUpperCase();
   if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
@@ -194,6 +200,7 @@ function claudeSocketPath(path) {
 // Gemini heartbeats and batchexecute sync calls reuse similar JSON, so a
 // recognized body on some other URL is not a send. A Claude socket with a
 // recognized user turn counts even when the path is only /ws.
+/** @param {string|null} bot @param {string} url @param {string} method @param {boolean} bodyRecognized @returns {boolean} Gemini and PerformAction also require a recognized body. */
 function countsAsPrompt(bot, url, method, bodyRecognized) {
   const m = (method || "GET").toUpperCase();
   if ((m !== "POST" && m !== "PUT") || !bot || isPromptSideChannel(url)) return false;
@@ -324,9 +331,11 @@ function sumAi(ai) {
 }
 
 // OpenAI-style English rule of thumb: ~4 characters ≈ 1 token.
-// applying this rule to all chatbots, but could be just subject to change in the future
+// Applied to every chatbot. A model-specific ratio would need new traffic.
+const BYTES_PER_TOKEN = 4;
+
 function bytesToTokens(n) {
-  return Math.max(0, Math.round((n || 0) / 4));
+  return Math.max(0, Math.round((n || 0) / BYTES_PER_TOKEN));
 }
 
 function tokensOf(bucket) {
@@ -341,17 +350,6 @@ function fmtTokens(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + "M tok";
   if (n >= 1000) return (n / 1000).toFixed(1) + "k tok";
   return Math.round(n).toLocaleString() + " tok";
-}
-
-function fmtBytes(n) {
-  n = n || 0;
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return (i === 0 ? n : n.toFixed(1)) + " " + units[i];
 }
 
 function fmtWh(wh) {
@@ -455,6 +453,9 @@ function periodMetric(period, bot, metric, scenarioId) {
   return trafficBytes(b);
 }
 
+// Public surface. emptyStats/ensureShape own the stored shape. looksLikePrompt
+// and countsAsPrompt own the send URL rules. record* mutate stats. The fmt*
+// helpers and impactFor/equivalents are display only.
 export {
   CHATBOTS,
   NAMES,
@@ -477,7 +478,6 @@ export {
   bytesToTokens,
   tokensOf,
   fmtTokens,
-  fmtBytes,
   fmtWh,
   fmtCo2,
   fmtWater,

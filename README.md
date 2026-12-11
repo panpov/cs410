@@ -180,6 +180,15 @@ None of the estimates include model training, image generation or voice.
 The extension lives in [`ai-tracker/`](ai-tracker/) and is built with [WXT](https://wxt.dev). One
 codebase produces a Chrome/Edge Manifest V3 build and a Firefox Manifest V2 build.
 
+Maintainer docs, in `ai-tracker/`:
+
+- [README](ai-tracker/README.md) — architecture, build, debug mode
+- [docs/wire-formats.md](ai-tracker/docs/wire-formats.md) — chatbot formats and what is not verified
+- [docs/runbook.md](ai-tracker/docs/runbook.md) — a chatbot stopped counting
+- [docs/backend.md](ai-tracker/docs/backend.md) — Cloud Function checks, deploy, cost
+- [docs/privacy.md](ai-tracker/docs/privacy.md) — what is stored and what is never sent
+- [HANDOFF.md](ai-tracker/HANDOFF.md) — limitations and open questions
+
 ### Project layout
 
 ```
@@ -236,7 +245,7 @@ Manifest changes go in `wxt.config.js`. There is no hand-written `manifest.json`
 2. **Page meter (chatbot sites only).** Streamed replies and WebSocket frames are invisible to
    `webRequest`. On chatgpt.com, gemini.google.com and claude.ai, a script running in the page's
    own JavaScript context wraps `fetch`, `XMLHttpRequest` and `WebSocket`. It measures the bodies,
-   extracts the message and reply text with `reply-text.js`, and reports **only byte counts**.
+   extracts the message and reply text with `reply-text.js`, and reports **only token counts**.
    The bridge script relays those counts to the background, and URLs and text never leave the
    page. Once a tab's meter is active, prompt and token counting for that tab comes from the meter
    rather than `webRequest`, so nothing is counted twice.

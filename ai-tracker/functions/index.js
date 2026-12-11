@@ -1,3 +1,6 @@
+// Cloud Function entry. HTTPS submit runs in us-east1. The database trigger
+// is re-exported from aggregate.js and runs in us-central1. No message text
+// and no client IP are written.
 import { initializeApp, getApps } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
 import { onRequest } from "firebase-functions/v2/https";
